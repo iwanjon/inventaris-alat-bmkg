@@ -58,14 +58,6 @@ class MaintenanceRepository(BaseRepository[Maintenance]):
             .first()
         )
 
-    def get_by_component(self, db: Session, component_id: int, *, skip=0, limit=100) -> list[Maintenance]:
-        return (
-            db.query(Maintenance)
-            .filter(Maintenance.inventory_component_id == component_id)
-            .order_by(Maintenance.id.desc())
-            .offset(skip).limit(limit).all()
-        )
-
     def get_filtered(
         self, db: Session, *,
         component_id=None, status=None,

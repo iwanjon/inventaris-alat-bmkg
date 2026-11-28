@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 from app.core.constants import BorrowStatus, HistorySource, ItemStatusId
 from app.core.locking import lock_row
 from app.core.logging_config import get_logger
-from app.core.upload import delete_upload
 from app.core.status_labels import status_label
 from app.models.borrow_detail import BorrowDetail
 from app.models.borrow_detail_item import BorrowDetailItem
@@ -24,6 +23,7 @@ from app.schemas.borrow import (
     SelectedItemResponse,
 )
 from app.services.activity_log_service import ActivityLogService
+from app.services.signed_document import replace_document, require_status
 from app.services.borrow_extension_service import summarize_extension
 from app.services.checks import reject_duplicate_items, require_reference
 from app.services.item_status import change_item_status, insert_rows, load_items_by_id, record_status_change
@@ -435,17 +435,6 @@ class BorrowService:
             if item.status_id == ItemStatusId.BORROWED:
                 item.status_id = ItemStatusId.AVAILABLE
 
-    def get_selected_items(self, tx) -> dict[int, list[InventoryItem]]:
-        """Dapatkan dictionary mapping component_id → list of items per borrow_detail."""
-        result = {}
-        for d in tx.borrow_details:
-            cid = d.inventory_component_id
-            if cid not in result:
-                result[cid] = []
-            for bdi in d.borrow_detail_items:
-                result[cid].append(bdi.inventory_item)
-        return result
-
     # ── Update ──
 
     def _apply_metadata_changes(self, db: Session, tx: BorrowTransaction, update_data: dict, is_pending: bool) -> None:
@@ -647,41 +636,24 @@ class BorrowService:
 
     # ── Signed Document ──
 
-    def _set_signed_document(self, db: Session, transaction_id: int, document_path: str) -> BorrowTransaction:
-        """Simpan path dokumen tertandatangan. Hanya untuk transaksi status Pending."""
+    @staticmethod
+    def check_document_allowed(status: str) -> None:
+        """Dokumen hanya boleh diunggah saat status Menunggu."""
+        require_status(status, BorrowStatus.PENDING,
+                       f"Upload dokumen hanya bisa dilakukan saat status Menunggu. Status saat ini: {status_label(status)}.")
+
+    def upload_signed_document(
+        self, db: Session, transaction_id: int, document_path: str, current_user: User | None = None,
+    ) -> BorrowTransactionResponse:
+        """Catat dokumen tertandatangan. Tanpa `current_user` berarti unggahan publik."""
         tx = self._require(lock_row(db, BorrowTransaction, transaction_id))
+        self.check_document_allowed(tx.status)
+        replace_document(db, tx, document_path)
 
-        if tx.status != BorrowStatus.PENDING:
-            raise HTTPException(status_code=400, detail=f"Upload dokumen hanya bisa dilakukan saat status Menunggu. Status saat ini: {status_label(tx.status)}.")
-
-        previous_path = tx.signed_document
-        tx.signed_document = document_path
-        db.commit()
-        delete_upload(previous_path)
-        db.refresh(tx)
-        return tx
-
-    def upload_signed_document(self, db: Session, transaction_id: int, document_path: str, current_user: User) -> BorrowTransactionResponse:
-        """Upload dokumen yang sudah ditandatangani. Hanya untuk transaksi status Pending."""
-        tx = self._set_signed_document(db, transaction_id, document_path)
-
-        user_name = current_user.full_name
-        user_id_val = current_user.id
-        logger.info("Dokumen peminjaman %s diupload oleh %s", tx.transaction_number or transaction_id, user_name)
-        self._log(db, tx.id, user_id_val,
-                  f"{user_name} mengupload dokumen tertandatangan untuk peminjaman #{transaction_id}")
-
+        if current_user is None:
+            self._log(db, tx.id, None, f"Upload dokumen tertandatangan untuk peminjaman #{transaction_id} (public)")
+        else:
+            logger.info("Dokumen peminjaman %s diupload oleh %s", tx.transaction_number or transaction_id, current_user.full_name)
+            self._log(db, tx.id, current_user.id,
+                      f"{current_user.full_name} mengupload dokumen tertandatangan untuk peminjaman #{transaction_id}")
         return self._reload_detail(db, tx.id)
-
-    def upload_signed_document_public(self, db: Session, transaction_id: int, document_path: str) -> BorrowTransactionResponse:
-        """Upload dokumen tanda tangan — publik (tanpa login)."""
-        tx = self._set_signed_document(db, transaction_id, document_path)
-
-        self._log(db, tx.id, None,
-                  f"Upload dokumen tertandatangan untuk peminjaman #{transaction_id} (public)")
-
-        return self._reload_detail(db, tx.id)
-
-    def get_signed_document_path(self, db: Session, transaction_id: int) -> str | None:
-        """Ambil path dokumen tertandatangan."""
-        return self._require(self.repo.get(db, transaction_id)).signed_document

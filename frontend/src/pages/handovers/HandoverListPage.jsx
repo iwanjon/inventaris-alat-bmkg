@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -9,11 +9,13 @@ import ExportButton from "@/components/ui/ExportButton";
 import PageHeader from "@/components/ui/PageHeader";
 import FilterBar from "@/components/ui/FilterBar";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { Plus, FileDown, FileUp, Eye, Trash2, Pencil, ArrowUp, ArrowDown } from "lucide-react";
+import { Plus, FileDown, Eye, Trash2, Pencil, ArrowUp, ArrowDown } from "lucide-react";
 import { formatDate } from "@/lib/formatters";
 import { toast } from "sonner";
 import DatePresetFilter from "@/components/ui/DatePresetFilter";
 import { fetchAllPages } from "@/lib/fetchAll";
+import { downloadPdf } from "@/lib/download";
+import UploadDocumentButton from "@/components/ui/UploadDocumentButton";
 
 const STATUS_OPTIONS = [
   { value: "Draft", label: "Draft" },
@@ -27,7 +29,6 @@ export default function HandoverListPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { isAdmin } = useAuth();
-  const uploadRefs = useRef({});
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState(null);
@@ -79,25 +80,10 @@ export default function HandoverListPage() {
 
   function handleDownloadDoc(id, e) {
     e.stopPropagation();
-    handoversApi.downloadDocument(id).then((res) => {
-      const blob = new Blob([res.data], { type: "application/pdf" });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `BAST_Pelimpahan_${id}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
-    }).catch(() => toast.error("Gagal mengunduh dokumen"));
-  }
-
-  function handleUploadClick(id) {
-    uploadRefs.current[id]?.click();
+    downloadPdf(handoversApi.downloadDocument(id), `BAST_Pelimpahan_${id}.pdf`).catch(() => toast.error("Gagal mengunduh dokumen"));
   }
 
   function handleUploadFile(id, file) {
-    if (!file) return;
     handoversApi.uploadDocument(id, file).then(() => {
       queryClient.invalidateQueries({ queryKey: ["handovers"] });
       toast.success("Dokumen berhasil diupload");
@@ -207,14 +193,7 @@ export default function HandoverListPage() {
           </button>
           {/* Upload Document — hanya saat status Draft */}
           {canUploadDoc(row.status) && (
-            <button onClick={(e) => { e.stopPropagation(); handleUploadClick(row.id); }}
-              className="rounded-md p-1 text-purple-600 hover:bg-purple-50" title="Unggah Dokumen Tertandatangan">
-              <FileUp className="h-4 w-4" />
-              <input type="file" ref={(el) => { uploadRefs.current[row.id] = el; }}
-                accept=".pdf,.png,.jpg,.jpeg"
-                onChange={(e) => handleUploadFile(row.id, e.target.files?.[0], e)}
-                className="hidden" />
-            </button>
+            <UploadDocumentButton onFile={(file) => handleUploadFile(row.id, file)} />
           )}
           {/* Edit — hanya status Draft */}
           {isAdmin && row.status === "Draft" && (

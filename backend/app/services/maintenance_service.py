@@ -8,7 +8,6 @@ from app.core.logging_config import get_logger
 from app.core.status_labels import status_label
 from app.models.inventory_component import InventoryComponent
 from app.models.inventory_item import InventoryItem
-from app.models.inventory_status import InventoryStatus
 from app.models.maintenance import Maintenance
 from app.models.maintenance_item import MaintenanceItem
 from app.models.officer import Officer
@@ -92,12 +91,6 @@ class MaintenanceService:
         """ID status berdasarkan nama; jatuh ke Available jika tidak ditemukan."""
         status_id = find_status_id(db, name)
         return status_id if status_id is not None else ItemStatusId.AVAILABLE
-
-    def _find_status_name(self, db: Session, status_id: int) -> str:
-        if not status_id:
-            return ""
-        s = db.query(InventoryStatus).filter(InventoryStatus.id == status_id).first()
-        return s.status_name if s else ""
 
     def _find_status_name_for_mi(self, mi: MaintenanceItem) -> str:
         """Ambil nama status sebelumnya dari MaintenanceItem."""

@@ -7,6 +7,7 @@ dokumen baru tercatat di database.
 import os
 import uuid
 from contextlib import contextmanager
+from typing import Callable, TypeVar
 
 from fastapi import HTTPException, UploadFile
 
@@ -19,6 +20,8 @@ DOCUMENT_SUBDIR = "documents"
 INVALID_DOCUMENT = "Isi file bukan PDF atau gambar yang valid"
 # Format gambar yang boleh, dan ekstensi yang dipakai saat disimpan
 IMAGE_EXTENSIONS = {"JPEG": ".jpg", "MPO": ".jpg", "PNG": ".png"}
+
+T = TypeVar("T")
 
 
 def _content_extension(contents: bytes) -> str:
@@ -65,3 +68,13 @@ def discard_if_rejected(document_path: str):
     except HTTPException:
         delete_upload(document_path)
         raise
+
+
+def receive_signed_document(file: UploadFile, check: Callable[[], None], save: Callable[[str], T]) -> T:
+    """Alur unggah lengkap: periksa file, periksa status (`check`) SEBELUM menulis file,
+    simpan file, lalu catat lewat `save(path)`. File dihapus lagi jika `save` menolaknya."""
+    contents, ext = read_signed_document(file)
+    check()
+    document_path = store_signed_document(contents, ext)
+    with discard_if_rejected(document_path):
+        return save(document_path)

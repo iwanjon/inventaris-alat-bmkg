@@ -20,6 +20,7 @@ from app.schemas.handover import (
     HandoverCreate, HandoverItemResponse, HandoverListResponse, HandoverResponse,
 )
 from app.services.activity_log_service import ActivityLogService
+from app.services.signed_document import replace_document, require_status
 from app.services.checks import reject_duplicate_items, require_reference
 from app.services.item_status import (
     change_item_status, insert_rows, load_items_by_id, require_status_id,
@@ -341,37 +342,27 @@ class HandoverService:
 
     # ── Dokumen ──
 
-    def _set_signed_document(self, db: Session, handover_id: int, document_path: str) -> Handover:
-        """Simpan path dokumen tertandatangan. Hanya saat status Draft."""
+    @staticmethod
+    def check_document_allowed(status: str) -> None:
+        """Dokumen hanya boleh diunggah saat status Draft."""
+        require_status(status, HandoverStatus.DRAFT,
+                       f"Upload dokumen hanya bisa saat status Draft. Status saat ini: {status}.")
+
+    def upload_signed_document(
+        self, db: Session, handover_id: int, document_path: str, current_user: User | None = None,
+    ) -> HandoverResponse:
+        """Catat dokumen tertandatangan. Tanpa `current_user` berarti unggahan publik."""
         h = self._get_or_404(db, handover_id, lock=True)
+        self.check_document_allowed(h.status)
+        replace_document(db, h, document_path)
 
-        if h.status != HandoverStatus.DRAFT:
-            raise HTTPException(status_code=400, detail=f"Upload dokumen hanya bisa saat status Draft. Status saat ini: {h.status}")
-
-        previous_path = h.signed_document
-        h.signed_document = document_path
-        db.commit()
-        delete_upload(previous_path)
-        db.refresh(h)
-        return h
-
-    def upload_signed_document(self, db: Session, handover_id: int, document_path: str, current_user: User) -> HandoverResponse:
-        h = self._set_signed_document(db, handover_id, document_path)
-
-        logger.info("Dokumen pelimpahan %s ke UPT '%s' diupload oleh %s", h.id, h.upt_receiver, current_user.full_name)
-
-        self._log(db, h.id, current_user.id,
-                  f"{current_user.full_name} mengupload dokumen untuk pelimpahan #{handover_id}",
-                  reference_path=f"/handovers/{h.id}")
-
-        return self._reload_detail(db, h.id)
-
-    def upload_signed_document_public(self, db: Session, handover_id: int, document_path: str) -> HandoverResponse:
-        """Upload dokumen tanpa login — untuk public upload."""
-        h = self._set_signed_document(db, handover_id, document_path)
-
-        self._log(db, h.id, None, f"Upload dokumen untuk pelimpahan #{handover_id} (public)")
-
+        if current_user is None:
+            self._log(db, h.id, None, f"Upload dokumen untuk pelimpahan #{handover_id} (public)")
+        else:
+            logger.info("Dokumen pelimpahan %s ke UPT '%s' diupload oleh %s", h.id, h.upt_receiver, current_user.full_name)
+            self._log(db, h.id, current_user.id,
+                      f"{current_user.full_name} mengupload dokumen untuk pelimpahan #{handover_id}",
+                      reference_path=f"/handovers/{h.id}")
         return self._reload_detail(db, h.id)
 
     # ── Update ──

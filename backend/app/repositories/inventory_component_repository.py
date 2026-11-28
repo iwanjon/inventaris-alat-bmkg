@@ -2,9 +2,7 @@
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.constants import BorrowStatus, ItemStatusId
-from app.models.borrow_detail import BorrowDetail
-from app.models.borrow_transaction import BorrowTransaction
+from app.core.constants import ItemStatusId
 from app.models.inventory_component import InventoryComponent
 from app.models.inventory_item import InventoryItem
 from app.repositories.base import BaseRepository
@@ -65,16 +63,3 @@ class InventoryComponentRepository(BaseRepository[InventoryComponent]):
             )
             .scalar() or 0
         )
-
-    def is_being_borrowed(self, db: Session, component_id: int) -> bool:
-        """Cek apakah komponen sedang dipinjam (ada transaksi aktif)."""
-        count = (
-            db.query(func.count(BorrowDetail.id))
-            .join(BorrowTransaction, BorrowDetail.borrow_id == BorrowTransaction.id)
-            .filter(
-                BorrowDetail.inventory_component_id == component_id,
-                BorrowTransaction.status == BorrowStatus.BORROWED,
-            )
-            .scalar()
-        )
-        return (count or 0) > 0

@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -9,12 +9,15 @@ import PageHeader from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { formatDate } from "@/lib/formatters";
 import { STATUS_LABELS } from "@/lib/constants";
-import { RotateCcw, Eye, Clock, FileDown, FileUp, Trash2, Pencil, ArrowUp, ArrowDown } from "lucide-react";
+import { RotateCcw, Eye, Clock, FileDown, Trash2, Pencil, ArrowUp, ArrowDown } from "lucide-react";
 import DatePresetFilter from "@/components/ui/DatePresetFilter";
 import { fetchAllPages } from "@/lib/fetchAll";
 import { toast } from "sonner";
 import SearchSelect from "@/components/ui/SearchSelect";
 import { anyOfficerSource } from "@/lib/selectSources";
+import { downloadPdf } from "@/lib/download";
+import StatusBadge from "@/components/ui/StatusBadge";
+import UploadDocumentButton from "@/components/ui/UploadDocumentButton";
 
 export default function ReturnListPage() {
   const navigate = useNavigate();
@@ -25,7 +28,6 @@ export default function ReturnListPage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [sortOrder, setSortOrder] = useState("asc");
-  const uploadRefs = useRef({});
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [editTarget, setEditTarget] = useState(null);
   const [editDate, setEditDate] = useState("");
@@ -101,37 +103,16 @@ export default function ReturnListPage() {
     });
   }
 
-  const statusColors = {
-    Pending: "inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800",
-    Completed: "inline-flex items-center rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800",
-    Cancelled: "inline-flex items-center rounded-full bg-red-100 px-2 py-0.5 text-xs font-medium text-red-800",
-  };
-
   /** Unduh template dokumen pengembalian */
   function handleDownloadDoc(id) {
-    returnsApi.downloadDocument(id).then((res) => {
-      const blob = new Blob([res.data], { type: "application/pdf" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `pengembalian_${id}.pdf`;
-      a.click();
-      URL.revokeObjectURL(url);
-    }).catch(() => {});
+    downloadPdf(returnsApi.downloadDocument(id), `pengembalian_${id}.pdf`).catch(() => {});
   }
 
   /** Upload dokumen tertandatangan */
-  function handleUploadFile(e, id) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function handleUploadFile(id, file) {
     returnsApi.uploadDocument(id, file).then(() => {
       queryClient.invalidateQueries({ queryKey: ["returns"] });
     }).catch(() => {});
-  }
-
-  /** Trigger file input untuk upload */
-  function handleUploadClick(id) {
-    uploadRefs.current[id]?.click();
   }
 
   const columns = [
@@ -176,9 +157,7 @@ export default function ReturnListPage() {
       </div>
     )},
     { key: "status", header: "Status", render: (r) => (
-      <span className={statusColors[r.status] || "inline-flex items-center rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-800"}>
-        {r.status || "-"}
-      </span>
+      <StatusBadge type="return" value={r.status} label={r.status || "-"} />
     )},
     { key: "total_items", header: "Jumlah Barang", render: (r) => <span className="font-medium">{r.total_items ?? 0}</span> },
     { key: "actions", header: "Aksi", render: (r) => (
@@ -194,13 +173,7 @@ export default function ReturnListPage() {
                className="rounded-md p-1 text-blue-600 hover:bg-blue-50" title="Unduh Dokumen">
                <FileDown className="h-4 w-4" />
              </button>
-             <button onClick={(e) => { e.stopPropagation(); handleUploadClick(r.id); }}
-               className="rounded-md p-1 text-purple-600 hover:bg-purple-50" title="Unggah Dokumen Tertandatangan">
-               <FileUp className="h-4 w-4" />
-               <input type="file" ref={(el) => { uploadRefs.current[r.id] = el; }}
-                 onChange={(e) => handleUploadFile(e, r.id)}
-                 accept=".pdf,.png,.jpg,.jpeg" className="hidden" />
-             </button>
+             <UploadDocumentButton onFile={(file) => handleUploadFile(r.id, file)} />
            </>
          )}
          {r.signed_document && (

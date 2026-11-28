@@ -1,4 +1,4 @@
-import { useState, useRef, useMemo } from "react";
+import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
@@ -13,11 +13,13 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import EmailControlModal from "@/components/EmailControlModal";
 import { formatDate } from "@/lib/formatters";
 import { STATUS_LABELS } from "@/lib/constants";
-import { Plus, Eye, Ban, FileDown, FileUp, Trash2, Pencil, Mail, Send, ArrowUp, ArrowDown } from "lucide-react";
+import { Plus, Eye, Ban, FileDown, Trash2, Pencil, Mail, Send, ArrowUp, ArrowDown } from "lucide-react";
 import DatePresetFilter from "@/components/ui/DatePresetFilter";
 import { fetchAllPages } from "@/lib/fetchAll";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/utils";
+import { downloadPdf } from "@/lib/download";
+import UploadDocumentButton from "@/components/ui/UploadDocumentButton";
 
 /**
  * Halaman daftar transaksi peminjaman.
@@ -45,7 +47,6 @@ export default function TransactionListPage() {
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   // Document upload
-  const uploadRefs = useRef({});
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["transactions", page, search, filterStatus, startDate, endDate, sortOrder],
@@ -159,29 +160,13 @@ export default function TransactionListPage() {
 
   // Document download
   function handleDownloadDoc(id) {
-    borrowApi.downloadDocument(id).then((res) => {
-      const blob = new Blob([res.data], { type: "application/pdf" });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `peminjaman_${id}.pdf`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    }).catch(() => {});
+    downloadPdf(borrowApi.downloadDocument(id), `peminjaman_${id}.pdf`).catch(() => {});
   }
 
-  // Document upload (via hidden file input)
-  function handleUploadClick(id) {
-    uploadRefs.current[id]?.click();
-  }
-
-  function handleUploadFile(e, id) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  function handleUploadFile(id, file) {
     borrowApi.uploadDocument(id, file).then(() => {
       queryClient.invalidateQueries({ queryKey: ["transactions"] });
     }).catch(() => {});
-    e.target.value = "";
   }
 
   // Check if transaction is deletable
@@ -255,13 +240,7 @@ export default function TransactionListPage() {
           </button>
           {/* Upload Signed Document — hanya saat status Menunggu */}
           {canUploadDoc(row.status) && (
-            <button onClick={(e) => { e.stopPropagation(); handleUploadClick(row.id); }}
-              className="rounded-md p-1 text-purple-600 hover:bg-purple-50" title="Unggah Dokumen Tertandatangan">
-              <FileUp className="h-4 w-4" />
-              <input type="file" ref={(el) => { uploadRefs.current[row.id] = el; }}
-                onChange={(e) => handleUploadFile(e, row.id)}
-                accept=".pdf,.png,.jpg,.jpeg" className="hidden" />
-            </button>
+            <UploadDocumentButton onFile={(file) => handleUploadFile(row.id, file)} />
           )}
           {row.signed_document && (
             <span className="rounded-md px-1 py-0.5 text-xs text-emerald-600 bg-emerald-50">✓ Dokumen</span>

@@ -24,6 +24,7 @@ from app.schemas.return_ import (
     ReturnListResponse, ReturnResponse,
 )
 from app.services.activity_log_service import ActivityLogService
+from app.services.signed_document import replace_document, require_status
 from app.services.borrow_extension_service import summarize_extension
 from app.services.checks import reject_duplicate_items, require_reference
 from app.services.inventory_service import InventoryService
@@ -216,9 +217,6 @@ class ReturnService:
     def get_return_detail(self, db: Session, return_id: int) -> ReturnResponse:
         ret = self._require(self.repo.get_with_details(db, return_id))
         return self._to_detail(ret, db)
-
-    def get_return_by_id(self, db: Session, return_id: int) -> Return | None:
-        return self.repo.get(db, return_id)
 
     # ── Create ──
 
@@ -467,19 +465,18 @@ class ReturnService:
 
         return self._reload_detail(db, ret.id)
 
+    @staticmethod
+    def check_document_allowed(status: str) -> None:
+        """Dokumen hanya boleh diunggah saat status Menunggu."""
+        require_status(status, ReturnStatus.PENDING,
+                       f"Upload dokumen hanya bisa dilakukan saat status Menunggu. Status saat ini: {status_label(status)}.")
+
     def upload_signed_document(self, db: Session, return_id: int, document_path: str,
                                current_user) -> ReturnResponse:
         """Upload dokumen pengembalian yang sudah ditandatangani. Hanya untuk status Pending."""
         ret = self._require(lock_row(db, Return, return_id))
-
-        if ret.status != ReturnStatus.PENDING:
-            raise HTTPException(status_code=400, detail=f"Upload dokumen hanya bisa dilakukan saat status Menunggu. Status saat ini: {status_label(ret.status)}.")
-
-        previous_path = ret.signed_document
-        ret.signed_document = document_path
-        db.commit()
-        delete_upload(previous_path)
-        db.refresh(ret)
+        self.check_document_allowed(ret.status)
+        replace_document(db, ret, document_path)
 
         user_name = current_user.full_name
         user_id_val = current_user.id

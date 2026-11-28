@@ -11,6 +11,8 @@ import { STATUS_LABELS } from "@/lib/constants";
 import { toast } from "sonner";
 import { getErrorMessage } from "@/lib/utils";
 import Incremental from "@/components/ui/Incremental";
+import { downloadPdf } from "@/lib/download";
+import StatusBadge from "@/components/ui/StatusBadge";
 
 export default function ReturnDetailPage() {
   const { id } = useParams();
@@ -32,15 +34,7 @@ export default function ReturnDetailPage() {
 
   // Download document
   function handleDownloadDoc() {
-    returnsApi.downloadDocument(ret.id).then((res) => {
-      const blob = new Blob([res.data], { type: "application/pdf" });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `pengembalian_${ret.id}.pdf`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    }).catch(() => {});
+    downloadPdf(returnsApi.downloadDocument(ret.id), `pengembalian_${ret.id}.pdf`).catch(() => {});
   }
 
   // Upload document
@@ -78,8 +72,6 @@ export default function ReturnDetailPage() {
     onError: (err) => toast.error(getErrorMessage(err, "Gagal menolak pengembalian")),
   });
 
-  const conditionColors = { Good: "bg-emerald-100 text-emerald-800", Damaged: "bg-red-100 text-red-800" };
-  const statusColors = { Pending: "bg-amber-100 text-amber-800", Completed: "bg-emerald-100 text-emerald-800", Cancelled: "bg-red-100 text-red-800" };
 
   if (isLoading) return <div className="space-y-4"><div className="h-6 w-40 animate-pulse rounded bg-gray-200" /><div className="h-40 animate-pulse rounded-lg bg-gray-200" /></div>;
   if (isError || !ret) return (
@@ -97,9 +89,7 @@ export default function ReturnDetailPage() {
       {/* Status */}
       <div className="mb-4">
         <p className="mb-1 text-xs text-gray-500">Status Pengembalian</p>
-        <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${statusColors[ret.status] || "bg-gray-100 text-gray-600"}`}>
-          {ret.status}
-        </span>
+        <StatusBadge type="return" value={ret.status} label={ret.status} />
       </div>
 
       {/* Late indicator */}
@@ -273,7 +263,7 @@ export default function ReturnDetailPage() {
                                 <span className="font-mono text-xs font-medium text-slate-800">{snLabel(it.serial_number, it.inventory_item_id)}</span>
                               </td>
                               <td className="px-4 py-2">
-                                <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${conditionColors[it.condition] || "bg-gray-100 text-gray-600"}`}>{STATUS_LABELS[it.condition] || it.condition}</span>
+                                <StatusBadge type="condition" value={it.condition} />
                               </td>
                               <td className="px-4 py-2 text-xs text-gray-600">{STATUS_LABELS[it.status_after] || it.status_after || "-"}</td>
                               <td className="px-4 py-2 text-xs text-gray-600">{it.notes || "-"}</td>

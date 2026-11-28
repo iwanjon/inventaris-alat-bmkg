@@ -11,6 +11,7 @@ import { snLabel, formatDate } from "@/lib/formatters";
 import { toast } from "sonner";
 import { ArrowLeft, User, Calendar, FileDown, FileUp, Check, X, Ban, Loader2, Clock, Mail } from "lucide-react";
 import Incremental from "@/components/ui/Incremental";
+import { downloadPdf } from "@/lib/download";
 
 /**
  * Detail transaksi peminjaman + rincian komponen + dokumen tanda tangan.
@@ -45,15 +46,7 @@ export default function TransactionDetailPage() {
 
   // Download document
   function handleDownloadDoc() {
-    borrowApi.downloadDocument(tx.id).then((res) => {
-      const blob = new Blob([res.data], { type: "application/pdf" });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `peminjaman_${tx.id}.pdf`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    }).catch(() => {});
+    downloadPdf(borrowApi.downloadDocument(tx.id), `peminjaman_${tx.id}.pdf`).catch(() => {});
   }
 
   // Extension mutations

@@ -4,11 +4,10 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.params import parse_optional_date
 from app.api.v1.responses import paginated, pdf_attachment, success
-from app.api.v1.signed_documents import discard_if_rejected, read_signed_document, store_signed_document
+from app.api.v1.signed_documents import receive_signed_document
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin_user, get_current_user
 from app.core.documents import generate_borrow_document
-from app.core.status_labels import status_label
 from app.models.user import User
 from app.schemas.borrow import ApprovalUpdate, BorrowTransactionCreate, BorrowTransactionUpdate, BulkDeleteRequest
 from app.services.borrow_service import BorrowService
@@ -154,15 +153,10 @@ def upload_signed_document(
     db: Session = Depends(get_db),
 ):
     """Upload dokumen yang sudah ditandatangani — publik (tanpa login). Hanya untuk transaksi status Menunggu."""
-    contents, ext = read_signed_document(file)
-
-    # Ambil transaksi untuk cek status SEBELUM menulis file
     service = BorrowService()
-    tx = service.get_transaction_detail(db, transaction_id)
-    if tx.status != "Pending":
-        raise HTTPException(status_code=400, detail=f"Upload dokumen hanya bisa dilakukan saat status Menunggu. Status saat ini: {status_label(tx.status)}.")
-
-    doc_path = store_signed_document(contents, ext)
-    with discard_if_rejected(doc_path):
-        tx = service.upload_signed_document_public(db, transaction_id, doc_path)
+    tx = receive_signed_document(
+        file,
+        check=lambda: service.check_document_allowed(service.get_transaction_detail(db, transaction_id).status),
+        save=lambda path: service.upload_signed_document(db, transaction_id, path),
+    )
     return success("Dokumen tertandatangan berhasil diupload", tx.model_dump())

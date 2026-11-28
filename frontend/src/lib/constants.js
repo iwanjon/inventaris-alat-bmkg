@@ -46,6 +46,19 @@ export const BORROW_STATUS_COLORS = {
   Cancelled: "bg-gray-100 text-gray-600 border-gray-300",
 };
 
+/** Warna badge untuk status pemeliharaan */
+export const MAINTENANCE_STATUS_COLORS = {
+  "In Progress": "bg-orange-100 text-orange-800 border-orange-300",
+  Completed: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  Cancelled: "bg-gray-100 text-gray-600 border-gray-300",
+};
+
+/** Warna badge untuk kondisi barang saat dikembalikan */
+export const CONDITION_COLORS = {
+  Good: "bg-emerald-100 text-emerald-800 border-emerald-300",
+  Damaged: "bg-red-100 text-red-800 border-red-300",
+};
+
 /** Label Bahasa Indonesia untuk nilai status internal (English → tampilan) */
 export const STATUS_LABELS = {
   // Status inventaris

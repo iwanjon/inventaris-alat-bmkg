@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FileDown, FileSpreadsheet, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { saveFile } from "@/lib/download";
 
 /**
  * Tombol export data tabel ke PDF atau Excel.
@@ -105,14 +106,7 @@ async function exportCSV(data, columns, filename) {
   );
   const csv = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows));
   // BOM di awal agar Excel membaca huruf non-ASCII dengan benar
-  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${filename}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFile(["\uFEFF", csv], `${filename}.csv`, "text/csv;charset=utf-8");
 }
 
 /** Export data ke PDF */

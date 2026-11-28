@@ -77,10 +77,6 @@ class UptService:
         )
         return [self._to_response(u) for u in upts], total
 
-    def get_active_upts(self, db: Session, limit: int = 100) -> list[UptResponse]:
-        upts = self.repo.get_active(db, limit=limit)
-        return [self._to_response(u) for u in upts]
-
     def create_upt(self, db: Session, data: UptCreate, current_user=None) -> UptResponse:
         name_clean = data.name.strip()
         self._ensure_name_available(db, name_clean)

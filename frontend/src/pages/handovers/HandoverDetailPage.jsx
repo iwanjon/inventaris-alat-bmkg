@@ -8,6 +8,7 @@ import PageHeader from "@/components/ui/PageHeader";
 import { ArrowLeft, Download, Upload, Loader2, CheckCircle, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import Incremental from "@/components/ui/Incremental";
+import { downloadPdf } from "@/lib/download";
 
 export default function HandoverDetailPage() {
   const { id } = useParams();
@@ -48,15 +49,7 @@ export default function HandoverDetailPage() {
   });
 
   function handleDownloadDoc() {
-    handoversApi.downloadDocument(Number(id)).then((res) => {
-      const blob = new Blob([res.data], { type: "application/pdf" });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `BAST_Pelimpahan_${id}.pdf`;
-      a.click();
-      window.URL.revokeObjectURL(url);
-    }).catch(() => toast.error("Gagal mengunduh dokumen"));
+    downloadPdf(handoversApi.downloadDocument(Number(id)), `BAST_Pelimpahan_${id}.pdf`).catch(() => toast.error("Gagal mengunduh dokumen"));
   }
 
 

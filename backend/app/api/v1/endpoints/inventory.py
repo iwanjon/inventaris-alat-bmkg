@@ -4,6 +4,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.v1.responses import paginated, success
+from app.core.constants import ADMIN_ROLE
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin_user, get_current_user_optional
 from app.models.user import User
@@ -19,7 +20,7 @@ XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 def _is_admin(user: User | None) -> bool:
     """True jika user yang login memiliki role Admin (None = pengunjung tanpa login)."""
-    return user is not None and user.role.role_name == "Admin"
+    return user is not None and user.role.role_name == ADMIN_ROLE
 
 
 # ═══════════ COMPONENTS ═══════════

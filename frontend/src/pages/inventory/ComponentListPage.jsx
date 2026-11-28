@@ -16,6 +16,7 @@ import ExportButton from "@/components/ui/ExportButton";
 import { fetchAllPages } from "@/lib/fetchAll";
 import { todayLocal } from "@/lib/formatters";
 import Thumbnail from "@/components/ui/Thumbnail";
+import { saveFile } from "@/lib/download";
 
 /**
  * Halaman daftar komponen inventaris.
@@ -251,13 +252,7 @@ export default function ComponentListPage() {
   async function handleDownloadTemplate() {
     try {
       const res = await inventoryApi.downloadTemplate();
-      const blob = new Blob([res.data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "template_komponen.xlsx";
-      a.click();
-      window.URL.revokeObjectURL(url);
+      saveFile([res.data], "template_komponen.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     } catch (err) {
       setImportResult({ error: "Gagal mengunduh template: " + (err.response?.data?.detail || err.message) });
     }

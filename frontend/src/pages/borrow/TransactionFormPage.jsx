@@ -7,11 +7,11 @@ import { uploadPhoto } from "@/api/upload";
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { ArrowLeft, Search, Plus, Trash2, Loader2, Camera, X } from "lucide-react";
-import { STATUS_LABELS } from "@/lib/constants";
 import { snLabel, todayLocal } from "@/lib/formatters";
 import SearchSelect, { useSelectedRow } from "@/components/ui/SearchSelect";
 import Incremental from "@/components/ui/Incremental";
 import { borrowerSource, officerWithNipSource } from "@/lib/selectSources";
+import SerialPicker from "@/components/SerialPicker";
 
 /**
  * Halaman form peminjaman — multi-komponen dengan pilihan SN.
@@ -45,7 +45,6 @@ export default function TransactionFormPage() {
 
   // SN selection modal state
   const [snModalComp, setSnModalComp] = useState(null); // component shown in the SN picker
-  const [selectedSns, setSelectedSns] = useState(new Set()); // selected item IDs
 
   // Debounce the unit search so the server is only hit after the user pauses typing.
   useEffect(() => {
@@ -100,34 +99,11 @@ export default function TransactionFormPage() {
   /** Open the SN picker modal for a component (items are loaded by a cached query). */
   function openSnModal(comp) {
     setSnModalComp(comp);
-    setSelectedSns(new Set());
-  }
-
-  /** Toggle SN selection */
-  function toggleSn(itemId) {
-    const next = new Set(selectedSns);
-    if (next.has(itemId)) next.delete(itemId);
-    else next.add(itemId);
-    setSelectedSns(next);
-  }
-
-  const allSnsSelected = pendingCompItems.every((it) => selectedSns.has(it.id));
-
-  /** Centang semua SN di modal */
-  function selectAllSns() {
-    setSelectedSns(new Set(pendingCompItems.map((it) => it.id)));
-  }
-
-  /** Hapus semua centang di modal */
-  function clearSnSelection() {
-    setSelectedSns(new Set());
   }
 
   /** Confirm the selected SNs and add them to the cart. */
-  function confirmSnSelection() {
+  function confirmSnSelection(chosen) {
     if (!snModalComp) return;
-    const chosen = pendingCompItems.filter((it) => selectedSns.has(it.id));
-    if (chosen.length === 0) return;
 
     const exists = cart.find((c) => c.component.id === snModalComp.id);
     if (exists) {
@@ -519,73 +495,19 @@ export default function TransactionFormPage() {
 
       {/* Modal pilih SN */}
       {snModalComp && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
-            <h3 className="mb-2 text-base font-semibold text-slate-800">
-              Pilih Nomor Seri: {snModalComp.item_name}
-            </h3>
-            <p className="mb-4 text-xs text-gray-500">
-              {snModalComp.brand || "-"} | Tersedia: {snModalComp.available_quantity ?? 0} | Pilih SN yang akan dipinjam.
-            </p>
-
-            {itemsLoading ? (
-              <p className="py-6 text-center text-sm text-gray-400">
-                <Loader2 className="mr-1 inline h-4 w-4 animate-spin" /> Memuat SN...
-              </p>
-            ) : pendingCompItems.length === 0 ? (
-              <p className="py-6 text-center text-sm text-gray-400">Tidak ada item tersedia untuk unit ini.</p>
-            ) : (
-              <>
-                <div className="mb-2 flex items-center justify-end gap-4">
-                  <button type="button" onClick={selectAllSns} disabled={allSnsSelected}
-                    className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-300 disabled:no-underline">
-                    Pilih semua ({pendingCompItems.length})
-                  </button>
-                  <button type="button" onClick={clearSnSelection} disabled={selectedSns.size === 0}
-                    className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-300 disabled:no-underline">
-                    Batal pilih semua
-                  </button>
-                </div>
-                <div className="mb-4 max-h-56 overflow-y-auto rounded-md border border-gray-200">
-                  <Incremental items={pendingCompItems}>
-                    {(visible, more) => (
-                      <>
-                        {visible.map((it) => (
-                          <label key={it.id}
-                            className={`flex cursor-pointer items-center gap-3 border-b border-gray-100 px-3 py-2 text-sm last:border-0 hover:bg-slate-50 ${
-                              selectedSns.has(it.id) ? "bg-blue-50" : ""
-                            }`}>
-                            <input type="checkbox" checked={selectedSns.has(it.id)}
-                              onChange={() => toggleSn(it.id)}
-                              className="h-4 w-4 rounded border-gray-300 text-slate-800 focus:ring-slate-400" />
-                            <span className="font-mono text-xs text-slate-700">{snLabel(it.serial_number, it.id)}</span>
-                            <span className="ml-auto text-xs text-emerald-600">{STATUS_LABELS[it.status] || it.status}</span>
-                          </label>
-                        ))}
-                        {more}
-                      </>
-                    )}
-                  </Incremental>
-                </div>
-              </>
-            )}
-
-            <div className="flex justify-between items-center">
-              <p className="text-xs text-gray-500">
-                {selectedSns.size} barang dipilih
-              </p>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setSnModalComp(null)}
-                  className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50">Batal</button>
-                <button type="button" onClick={confirmSnSelection}
-                  disabled={selectedSns.size === 0}
-                  className="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50">
-                  Tambah ke Daftar
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <SerialPicker
+          key={snModalComp.id}
+          title={`Pilih Nomor Seri: ${snModalComp.item_name}`}
+          subtitle={`${snModalComp.brand || "-"} | Tersedia: ${snModalComp.available_quantity ?? 0} | Pilih SN yang akan dipinjam.`}
+          items={pendingCompItems}
+          loading={itemsLoading}
+          emptyText="Tidak ada item tersedia untuk unit ini."
+          showStatus
+          confirmLabel="Tambah ke Daftar"
+          countText={(count) => `${count} barang dipilih`}
+          onClose={() => setSnModalComp(null)}
+          onConfirm={confirmSnSelection}
+        />
       )}
     </div>
   );

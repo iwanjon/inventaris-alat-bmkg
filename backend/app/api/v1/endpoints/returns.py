@@ -4,11 +4,10 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.params import parse_optional_date
 from app.api.v1.responses import paginated, pdf_attachment, success
-from app.api.v1.signed_documents import discard_if_rejected, read_signed_document, store_signed_document
+from app.api.v1.signed_documents import receive_signed_document
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin_user, get_current_user
 from app.core.documents import generate_return_document
-from app.core.status_labels import status_label
 from app.models.user import User
 from app.schemas.return_ import ReturnCreate, ReturnUpdate
 from app.services.return_service import ReturnService
@@ -91,17 +90,12 @@ def upload_signed_document(
     current_user: User = Depends(get_current_user),
 ):
     """Upload dokumen pengembalian yang sudah ditandatangani. Wajib login. Hanya untuk status Menunggu."""
-    contents, ext = read_signed_document(file)
-
-    # Ambil data pengembalian untuk cek status SEBELUM menulis file
     service = ReturnService()
-    ret = service.get_return_detail(db, return_id)
-    if ret.status != "Pending":
-        raise HTTPException(status_code=400, detail=f"Upload dokumen hanya bisa dilakukan saat status Menunggu. Status saat ini: {status_label(ret.status)}.")
-
-    doc_path = store_signed_document(contents, ext)
-    with discard_if_rejected(doc_path):
-        ret = service.upload_signed_document(db, return_id, doc_path, current_user)
+    ret = receive_signed_document(
+        file,
+        check=lambda: service.check_document_allowed(service.get_return_detail(db, return_id).status),
+        save=lambda path: service.upload_signed_document(db, return_id, path, current_user),
+    )
     return success("Dokumen tertandatangan berhasil diupload", ret.model_dump())
 
 

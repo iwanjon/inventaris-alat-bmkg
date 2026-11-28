@@ -2,7 +2,6 @@
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.core.constants import BorrowStatus
 from app.models.activity_log import ActivityLog
 from app.models.borrow_detail import BorrowDetail
 from app.models.borrow_detail_item import BorrowDetailItem
@@ -100,19 +99,6 @@ class BorrowRepository(BaseRepository[BorrowTransaction]):
             borrower_name=borrower_name, search=search, status=status,
         )
         return query.scalar() or 0
-
-    def count_borrowed_quantity(self, db: Session, component_id: int) -> int:
-        """Total quantity yang sedang dipinjam aktif untuk satu komponen."""
-        result = (
-            db.query(func.coalesce(func.sum(BorrowDetail.quantity), 0))
-            .join(BorrowTransaction, BorrowDetail.borrow_id == BorrowTransaction.id)
-            .filter(
-                BorrowDetail.inventory_component_id == component_id,
-                BorrowTransaction.status == BorrowStatus.BORROWED,
-            )
-            .scalar()
-        )
-        return result or 0
 
     def get_by_ids(self, db: Session, ids: list[int], *, lock: bool = False) -> list[BorrowTransaction]:
         """Ambil transaksi berdasarkan daftar ID, opsional dengan row lock."""

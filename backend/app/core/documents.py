@@ -9,7 +9,6 @@ Dokumen terdiri atas 2 bagian (atau lebih halaman jika lampiran panjang):
 Deskripsi barang dan tujuan peminjaman diambil dari transaksi peminjaman
 (field `item_description` dan `purpose`), bukan teks hardcode.
 """
-import math
 import struct
 from pathlib import Path
 
@@ -90,18 +89,6 @@ class BASTPDF(FPDF):
         self.set_y(-15)
         self.set_font("Helvetica", "I", 8)
         self.cell(0, 10, f"Halaman {self.page_no()}", align="C")
-
-    def _line_height(self, text: str, width: float, font_size: float) -> int:
-        """Hitung jumlah baris yang dibutuhkan teks pada lebar kolom tertentu."""
-        if not text:
-            return 1
-        padding = 1.6
-        available = max(width - padding, 1)
-        lines = 0
-        for seg in str(text).split("\n"):
-            lines += max(1, math.ceil(self.get_string_width(seg) / available))
-        return lines
-
 
 def _new_pdf() -> BASTPDF:
     pdf = BASTPDF(orientation="P", unit="mm", format="A4")

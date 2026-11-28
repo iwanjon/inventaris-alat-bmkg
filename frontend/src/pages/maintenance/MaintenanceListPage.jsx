@@ -15,12 +15,6 @@ import DatePresetFilter from "@/components/ui/DatePresetFilter";
 import { fetchAllPages } from "@/lib/fetchAll";
 import { unitNameSource } from "@/lib/selectSources";
 
-const MAINTENANCE_COLORS = {
-  "In Progress": "bg-orange-100 text-orange-800",
-  Completed: "bg-emerald-100 text-emerald-800",
-  Cancelled: "bg-gray-100 text-gray-600",
-};
-
 export default function MaintenanceListPage() {
   const queryClient = useQueryClient();
   const { isAdmin } = useAuth();
@@ -108,7 +102,7 @@ export default function MaintenanceListPage() {
     }},
     { key: "start_date", header: "Mulai", render: (r) => formatDate(r.start_date) },
     { key: "end_date", header: "Selesai", render: (r) => r.end_date ? formatDate(r.end_date) : <span className="text-gray-400">-</span> },
-    { key: "status", header: "Status", render: (r) => <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${MAINTENANCE_COLORS[r.status] || "bg-gray-100"}`}>{STATUS_LABELS[r.status] || r.status}</span> },
+    { key: "status", header: "Status", render: (r) => <StatusBadge type="maintenance" value={r.status} /> },
     { key: "actions", header: "Aksi", render: (r) => isAdmin ? (
       <div className="flex gap-1">
         {r.status === "In Progress" && (

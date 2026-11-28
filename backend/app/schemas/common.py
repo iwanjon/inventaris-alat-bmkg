@@ -1,9 +1,7 @@
-"""Schema umum — response wrapper dan pagination."""
-from typing import Annotated, Any, ClassVar, Generic, TypeVar
+"""Schema umum yang dipakai beberapa modul."""
+from typing import Annotated, ClassVar
 
-from pydantic import BaseModel, Field, StringConstraints, model_validator
-
-T = TypeVar("T")
+from pydantic import BaseModel, StringConstraints, model_validator
 
 # Panjang kolom inventory_items.serial_number
 SerialNumber = Annotated[str, StringConstraints(max_length=100)]
@@ -19,27 +17,3 @@ class RejectsNullFields(BaseModel):
         if empty:
             raise ValueError(f"Field tidak boleh kosong (null): {', '.join(empty)}")
         return self
-
-
-class ResponseWrapper(BaseModel):
-    """Bungkus standar untuk semua response API."""
-    status: str = "success"
-    message: str = "OK"
-    data: Any = None
-
-
-class PaginationParams(BaseModel):
-    """Parameter pagination untuk endpoint list."""
-    page: int = Field(default=1, ge=1, description="Halaman saat ini")
-    size: int = Field(default=10, ge=1, le=100, description="Jumlah data per halaman")
-
-    @property
-    def skip(self) -> int:
-        return (self.page - 1) * self.size
-
-
-class PaginationMeta(BaseModel):
-    page: int
-    size: int
-    total: int
-    total_pages: int

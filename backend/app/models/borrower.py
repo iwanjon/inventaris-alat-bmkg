@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, Column, DateTime, Enum, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Column, DateTime, Enum, String, Text
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base

@@ -739,14 +739,6 @@ class InventoryService:
                                 f"{current_user.full_name} menghapus barang SN '{sn}' dari unit '{comp.item_name}'")
         return {"status": "success", "message": f"Item {sn} berhasil dihapuskan"}
 
-    def update_item_status(self, db: Session, item_id: int, status_name: str) -> None:
-        item = db.query(InventoryItem).filter(InventoryItem.id == item_id).first()
-        if not item:
-            return
-        st = db.query(InventoryStatus).filter(InventoryStatus.status_name == status_name).first()
-        if st:
-            item.status_id = st.id
-
     def recompute_component_status(self, db: Session, component_id: int, *, commit: bool = True) -> None:
         """Simpan status unit berdasarkan status barangnya."""
         db.flush()  # perubahan status barang yang belum tersimpan ikut dihitung

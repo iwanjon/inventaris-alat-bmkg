@@ -11,6 +11,7 @@ import { snLabel, todayLocal } from "@/lib/formatters";
 import SearchSelect from "@/components/ui/SearchSelect";
 import Incremental from "@/components/ui/Incremental";
 import { officerSource } from "@/lib/selectSources";
+import SerialPicker from "@/components/SerialPicker";
 
 export default function HandoverFormPage() {
   const navigate = useNavigate();
@@ -39,7 +40,6 @@ export default function HandoverFormPage() {
   // SN selection modal
   const [snModal, setSnModal] = useState(null);
   const [pendingItems, setPendingItems] = useState([]);
-  const [selectedSns, setSelectedSns] = useState(new Set());
 
   // Master UPT untuk autocomplete dropdown: dicari di server sesaat setelah mengetik
   const [uptSearch, setUptSearch] = useState("");
@@ -102,21 +102,11 @@ export default function HandoverFormPage() {
       const alreadySelected = new Set(cart.map((c) => c.id));
       setPendingItems(availableItems.filter((it) => !alreadySelected.has(it.id)));
       setSnModal({ component: comp });
-      setSelectedSns(new Set());
     });
   }
 
-  function toggleSn(itemId) {
-    const next = new Set(selectedSns);
-    if (next.has(itemId)) next.delete(itemId);
-    else next.add(itemId);
-    setSelectedSns(next);
-  }
-
-  function confirmSnSelection() {
+  function confirmSnSelection(chosen) {
     if (!snModal) return;
-    const chosen = pendingItems.filter((it) => selectedSns.has(it.id));
-    if (chosen.length === 0) return;
     setCart([...cart, ...chosen.map((it) => ({ id: it.id, serial_number: it.serial_number, component_name: snModal.component.item_name }))]);
     setSnModal(null);
     setCompSearch("");
@@ -438,44 +428,16 @@ export default function HandoverFormPage() {
 
       {/* Modal pilih SN */}
       {snModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
-          <div className="w-full max-w-md rounded-lg bg-white p-6 shadow-xl">
-            <h3 className="mb-2 text-base font-semibold text-slate-800">
-              Pilih Nomor Seri: {snModal.component.item_name}
-            </h3>
-            {pendingItems.length === 0 ? (
-              <p className="py-6 text-center text-sm text-gray-400">Tidak ada item Tersedia untuk unit ini.</p>
-            ) : (
-              <div className="mb-4 max-h-56 overflow-y-auto rounded-md border border-gray-200">
-                <Incremental items={pendingItems}>
-                  {(visible, more) => (
-                    <>
-                      {visible.map((it) => (
-                        <label key={it.id}
-                          className={`flex cursor-pointer items-center gap-3 border-b border-gray-100 px-3 py-2 text-sm last:border-0 hover:bg-slate-50 ${selectedSns.has(it.id) ? "bg-blue-50" : ""}`}>
-                          <input type="checkbox" checked={selectedSns.has(it.id)}
-                            onChange={() => toggleSn(it.id)}
-                            className="h-4 w-4 rounded border-gray-300" />
-                          <span className="font-mono text-xs">{snLabel(it.serial_number, it.id)}</span>
-                        </label>
-                      ))}
-                      {more}
-                    </>
-                  )}
-                </Incremental>
-              </div>
-            )}
-            <div className="flex justify-between items-center">
-              <p className="text-xs text-gray-500">{selectedSns.size} dipilih</p>
-              <div className="flex gap-2">
-                <button type="button" onClick={() => setSnModal(null)}
-                  className="rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50">Batal</button>
-                <button type="button" onClick={confirmSnSelection} disabled={selectedSns.size === 0}
-                  className="rounded-md bg-slate-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50">Tambah</button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <SerialPicker
+          key={snModal.component.id}
+          title={`Pilih Nomor Seri: ${snModal.component.item_name}`}
+          items={pendingItems}
+          emptyText="Tidak ada item Tersedia untuk unit ini."
+          confirmLabel="Tambah"
+          countText={(count) => `${count} dipilih`}
+          onClose={() => setSnModal(null)}
+          onConfirm={confirmSnSelection}
+        />
       )}
     </div>
   );

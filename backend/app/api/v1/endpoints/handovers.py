@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.v1.responses import paginated, pdf_attachment, success
-from app.api.v1.signed_documents import discard_if_rejected, read_signed_document, store_signed_document
+from app.api.v1.signed_documents import receive_signed_document
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin_user
 from app.core.documents import generate_handover_document
@@ -115,17 +115,12 @@ def upload_signed_document(
     db: Session = Depends(get_db),
 ):
     """Upload dokumen pelimpahan — publik (tanpa login). Hanya saat status Draft."""
-    contents, ext = read_signed_document(file)
-
-    # Ambil data pelimpahan untuk cek status SEBELUM menulis file
     service = HandoverService()
-    h = service.get_handover_detail(db, handover_id)
-    if h.status != "Draft":
-        raise HTTPException(status_code=400, detail=f"Upload dokumen hanya bisa saat status Draft. Status saat ini: {h.status}.")
-
-    doc_path = store_signed_document(contents, ext)
-    with discard_if_rejected(doc_path):
-        h = service.upload_signed_document_public(db, handover_id, doc_path)
+    h = receive_signed_document(
+        file,
+        check=lambda: service.check_document_allowed(service.get_handover_detail(db, handover_id).status),
+        save=lambda path: service.upload_signed_document(db, handover_id, path),
+    )
     return success("Dokumen pelimpahan berhasil diupload", h.model_dump())
 
 
