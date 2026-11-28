@@ -7,6 +7,7 @@ import { STATUS_LABELS } from "@/lib/constants";
 import PageHeader from "@/components/ui/PageHeader";
 import { ArrowLeft, Download, Upload, Loader2, CheckCircle, XCircle } from "lucide-react";
 import { toast } from "sonner";
+import Incremental from "@/components/ui/Incremental";
 
 export default function HandoverDetailPage() {
   const { id } = useParams();
@@ -132,24 +133,31 @@ export default function HandoverDetailPage() {
           <h3 className="text-sm font-semibold text-gray-700">Barang yang Dilimpahkan ({h.items?.length || 0})</h3>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b bg-gray-50 text-left">
-                <th className="px-4 py-2 font-semibold text-gray-600">#</th>
-                <th className="px-4 py-2 font-semibold text-gray-600">Nomor Seri</th>
-                <th className="px-4 py-2 font-semibold text-gray-600">Unit</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {h.items?.map((it, idx) => (
-                <tr key={it.id}>
-                  <td className="px-4 py-2 text-gray-500">{idx + 1}</td>
-                  <td className="px-4 py-2"><span className="font-mono text-xs">{it.serial_number || "-"}</span></td>
-                  <td className="px-4 py-2 text-gray-700">{it.component_name}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Incremental items={h.items || []}>
+            {(visible, more) => (
+              <>
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b bg-gray-50 text-left">
+                      <th className="px-4 py-2 font-semibold text-gray-600">#</th>
+                      <th className="px-4 py-2 font-semibold text-gray-600">Nomor Seri</th>
+                      <th className="px-4 py-2 font-semibold text-gray-600">Unit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {visible.map((it, idx) => (
+                      <tr key={it.id}>
+                        <td className="px-4 py-2 text-gray-500">{idx + 1}</td>
+                        <td className="px-4 py-2"><span className="font-mono text-xs">{it.serial_number || "Tanpa SN"}</span></td>
+                        <td className="px-4 py-2 text-gray-700">{it.component_name}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {more}
+              </>
+            )}
+          </Incremental>
         </div>
       </div>
 

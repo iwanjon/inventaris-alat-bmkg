@@ -4,6 +4,8 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.common import RejectsNullFields
+
 
 class OfficerCreate(BaseModel):
     officer_name: str = Field(..., min_length=1, max_length=100, description="Nama petugas")
@@ -14,7 +16,9 @@ class OfficerCreate(BaseModel):
     institution: str = Field(..., min_length=1, max_length=150, description="Instansi/unit kerja petugas (wajib)")
 
 
-class OfficerUpdate(BaseModel):
+class OfficerUpdate(RejectsNullFields):
+    NOT_NULL = ("officer_name", "nip", "is_active")
+
     officer_name: Optional[str] = Field(None, min_length=1, max_length=100)
     nip: Optional[str] = Field(None, min_length=1, max_length=30)
     phone: Optional[str] = Field(None, max_length=20)

@@ -15,12 +15,12 @@ class InventoryItem(Base):
     notes = Column(Text, nullable=True)
     deleted_at = Column(DateTime, nullable=True, comment="Timestamp saat item dihapus (soft delete)")
 
-    component = relationship("InventoryComponent", back_populates="items", lazy="selectin")
-    status = relationship("InventoryStatus", lazy="selectin")
-    borrow_detail_items = relationship("BorrowDetailItem", back_populates="inventory_item", lazy="selectin")
-    return_detail_items = relationship("ReturnDetailItem", back_populates="inventory_item", lazy="selectin")
-    maintenance_items = relationship("MaintenanceItem", back_populates="inventory_item", lazy="selectin")
-    status_history = relationship("ItemStatusHistory", back_populates="inventory_item", lazy="selectin")
+    component = relationship("InventoryComponent", back_populates="items", lazy="select")
+    status = relationship("InventoryStatus", lazy="select")
+    borrow_detail_items = relationship("BorrowDetailItem", back_populates="inventory_item", lazy="select")
+    return_detail_items = relationship("ReturnDetailItem", back_populates="inventory_item", lazy="select")
+    maintenance_items = relationship("MaintenanceItem", back_populates="inventory_item", lazy="select")
+    status_history = relationship("ItemStatusHistory", back_populates="inventory_item", lazy="select")
 
     def __repr__(self):
         return f"<InventoryItem(id={self.id}, sn='{self.serial_number}')>"

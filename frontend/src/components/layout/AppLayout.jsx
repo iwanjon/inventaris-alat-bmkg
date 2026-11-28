@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { Outlet } from "react-router-dom";
 import Sidebar from "./Sidebar";
 import Header from "./Header";
 import { SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_EXPANDED_WIDTH } from "@/lib/constants";
+import PageLoader from "@/components/ui/PageLoader";
 
 /**
  * Layout utama aplikasi setelah login.
@@ -29,7 +30,9 @@ export default function AppLayout() {
 
         {/* Konten halaman — dirender dari <Outlet /> */}
         <main className="flex-1 overflow-y-auto p-6">
-          <Outlet />
+          <Suspense fallback={<PageLoader />}>
+            <Outlet />
+          </Suspense>
         </main>
       </div>
     </div>

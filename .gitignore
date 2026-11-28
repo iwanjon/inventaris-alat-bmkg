@@ -1,47 +1,71 @@
-# ── Secret & environment ──
+# ── Rahasia & konfigurasi lokal ──
+# Termasuk backend/.env, frontend/.env, dan backend/tests/test.env
 *.env
 *.env.*
 !.env.example
 !*.env.example
-backend/.env
-frontend/.env
+!tests/test.env.example
+*.pem
+*.key
+*.pfx
 
+# ── Cadangan database (berisi data pribadi) ──
+*.sql
+*.sql.gz
+*.dump
+*.bak
 
 # ── Python ──
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
 
 # ── Log ──
 *.log
+*.log.*
 backend/logs/
 backend/server_err.txt
 backend/server_out.txt
 
-# ── Runtime uploads ──
+# ── File unggahan pengguna ──
 backend/uploads/
 
-# ── Dev / seed / one-off scripts ──
+# ── Pengujian & cache ──
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+coverage/
+backend/run_tests.py
+
+# ── Skrip sekali pakai ──
 backend/migrate_items.py
 backend/recompute_status.py
-backend/migrasi_inventory_items.sql
 
-# ── Frontend dependencies & build ──
-frontend/node_modules/
+# ── Frontend: dependensi & hasil build ──
+node_modules/
 frontend/dist/
 frontend/.vite/
 *.timestamp-*.mjs
+npm-debug.log*
+*.local
 
-# ── Editor & IDE ──
+# ── Editor, IDE, dan sistem operasi ──
 .vscode/
 .idea/
 *.swp
 *.swo
+.DS_Store
+Thumbs.db
+desktop.ini
 
-# ── Tests & Test Cache ──
-.pytest_cache/
-backend/.pytest_cache/
-backend/run_tests.py
-backend/tests/
+# ── Alat bantu pribadi di komputer pengembang ──
+# .claude/ berisi pengaturan dengan path komputer lokal; cache graphify bisa dibuat ulang
+.claude/
+**/graphify-out/cache/
 
-
+# Laporan audit keamanan: berisi kelemahan yang belum diperbaiki, jangan masuk git publik
+AUDIT.md

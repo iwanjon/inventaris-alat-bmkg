@@ -9,6 +9,8 @@ import PageHeader from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import UptForm from "./UptForm";
 import { Plus, Pencil, Trash2, Building2, MapPin, Phone, ArrowUp, ArrowDown } from "lucide-react";
+import { fetchAllPages } from "@/lib/fetchAll";
+import { todayLocal } from "@/lib/formatters";
 
 /**
  * Halaman daftar UPT (Unit Pelaksana Teknis).
@@ -179,12 +181,10 @@ export default function UptListPage() {
 
   // Fungsi mengambil seluruh data UPT yang cocok dengan pencarian untuk ekspor
   const fetchExportData = async () => {
-    const res = await uptsApi.getUpts({
-      page: 1,
-      size: 10000,
+    const res = await fetchAllPages(uptsApi.getUpts, {
       search: search || undefined,
       order_dir: sortOrder,
-    });
+    }, 10000);
     const allUpts = res?.data?.data || [];
     return allUpts.map((u, idx) => ({
       no: idx + 1,
@@ -214,14 +214,14 @@ export default function UptListPage() {
           <ExportButton
             fetchData={fetchExportData}
             columns={exportColumns}
-            filename={`Daftar_UPT_BMKG_${new Date().toISOString().split('T')[0]}`}
+            filename={`Daftar_UPT_BMKG_${todayLocal()}`}
             type="pdf"
             title="Daftar Unit Pelaksana Teknis (UPT) BMKG"
           />
           <ExportButton
             fetchData={fetchExportData}
             columns={exportColumns}
-            filename={`Daftar_UPT_BMKG_${new Date().toISOString().split('T')[0]}`}
+            filename={`Daftar_UPT_BMKG_${todayLocal()}`}
             type="excel"
           />
           {isAdmin && (

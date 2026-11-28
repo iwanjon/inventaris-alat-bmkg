@@ -75,14 +75,14 @@ async def send_email_async(
         return True, None
 
     except aiosmtplib.SMTPAuthenticationError as e:
-        err = f"Autentikasi SMTP Gagal (cek username & Google App Password): {e}"
-        logger.error("SMTP Authentication Error saat mengirim ke %s: %s", to_email, err)
+        err = "Autentikasi SMTP gagal (cek username & Google App Password)."
+        logger.error("SMTP Authentication Error saat mengirim ke %s: %s", to_email, e)
         return False, err
     except aiosmtplib.SMTPConnectError as e:
-        err = f"Gagal terhubung ke server SMTP ({settings.SMTP_HOST}:{settings.SMTP_PORT}): {e}"
-        logger.error("SMTP Connection Error saat mengirim ke %s: %s", to_email, err)
+        err = f"Gagal terhubung ke server SMTP ({settings.SMTP_HOST}:{settings.SMTP_PORT})."
+        logger.error("SMTP Connection Error saat mengirim ke %s: %s", to_email, e)
         return False, err
-    except Exception as e:
-        err = f"Terjadi kesalahan saat pengiriman email: {str(e)}"
+    except Exception:
+        err = "Terjadi kesalahan saat pengiriman email. Rinciannya ada di log server."
         logger.error("Error tidak terduga saat kirim email ke %s:\n%s", to_email, traceback.format_exc())
         return False, err

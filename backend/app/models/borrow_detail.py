@@ -12,9 +12,9 @@ class BorrowDetail(Base):
     inventory_component_id = Column(BigInteger, ForeignKey("inventory_components.id"), nullable=False)
     quantity = Column(Integer, nullable=False)
 
-    borrow_transaction = relationship("BorrowTransaction", back_populates="borrow_details", lazy="selectin")
-    inventory_component = relationship("InventoryComponent", back_populates="borrow_details", lazy="selectin")
-    borrow_detail_items = relationship("BorrowDetailItem", back_populates="borrow_detail", lazy="selectin",
+    borrow_transaction = relationship("BorrowTransaction", back_populates="borrow_details", lazy="select")
+    inventory_component = relationship("InventoryComponent", back_populates="borrow_details", lazy="select")
+    borrow_detail_items = relationship("BorrowDetailItem", back_populates="borrow_detail", lazy="select",
                                        cascade="all, delete-orphan")
 
     def __repr__(self):

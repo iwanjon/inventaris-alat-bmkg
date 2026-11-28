@@ -20,8 +20,8 @@ class EmailNotificationLog(Base):
     error_message = Column(Text, nullable=True, comment="Pesan error jika pengiriman gagal")
     sent_at = Column(DateTime, server_default=func.now(), nullable=False, comment="Waktu pengiriman")
 
-    borrow_transaction = relationship("BorrowTransaction", lazy="selectin")
-    admin_user = relationship("User", lazy="selectin")
+    borrow_transaction = relationship("BorrowTransaction", lazy="select")
+    admin_user = relationship("User", lazy="select")
 
     def __repr__(self):
         return f"<EmailNotificationLog(id={self.id}, type='{self.notification_type}', to='{self.recipient_email}', status='{self.status}')>"

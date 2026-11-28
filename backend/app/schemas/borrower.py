@@ -3,6 +3,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.common import RejectsNullFields
+
 
 class BorrowerCreate(BaseModel):
     borrower_type: Literal["Internal", "External"] = Field(..., description="Tipe peminjam")
@@ -15,7 +17,9 @@ class BorrowerCreate(BaseModel):
     position: str = Field(..., min_length=1, max_length=100, description="Jabatan peminjam (wajib)")
 
 
-class BorrowerUpdate(BaseModel):
+class BorrowerUpdate(RejectsNullFields):
+    NOT_NULL = ("borrower_type", "borrower_name")
+
     borrower_type: Optional[Literal["Internal", "External"]] = None
     borrower_name: Optional[str] = Field(None, min_length=1, max_length=100)
     institution: Optional[str] = Field(None, max_length=150)

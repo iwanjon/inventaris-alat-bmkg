@@ -21,8 +21,8 @@ class Officer(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     # Relationships
-    borrow_transactions = relationship("BorrowTransaction", back_populates="officer", lazy="selectin")
-    returns = relationship("Return", back_populates="officer", lazy="selectin")
+    borrow_transactions = relationship("BorrowTransaction", back_populates="officer", lazy="select")
+    returns = relationship("Return", back_populates="officer", lazy="select")
 
     def __repr__(self):
         return f"<Officer(id={self.id}, name='{self.officer_name}')>"

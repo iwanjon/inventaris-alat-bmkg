@@ -1,7 +1,10 @@
+"""Maintenance endpoints — pemeliharaan inventaris."""
 from datetime import date
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.api.v1.responses import paginated, success
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin_user
 from app.models.user import User
@@ -24,16 +27,14 @@ def list_maintenance(
     order_dir: str = Query("desc", description="Urutan asc atau desc"),
     db: Session = Depends(get_db),
 ):
-    service = MaintenanceService()
-    items, total = service.get_maintenances(
+    items, total = MaintenanceService().get_maintenances(
         db, page=page, size=size, component_id=component_id, status=status,
         start_date=start_date, end_date=end_date, search=search, order_dir=order_dir,
     )
-    return {
-        "status": "success", "message": "Daftar pemeliharaan berhasil diambil",
-        "data": [m.model_dump() for m in items],
-        "meta": {"page": page, "size": size, "total": total, "total_pages": max(1, (total + size - 1) // size)},
-    }
+    return paginated(
+        "Daftar pemeliharaan berhasil diambil", [m.model_dump() for m in items],
+        page=page, size=size, total=total,
+    )
 
 
 @router.post("", status_code=201)
@@ -43,9 +44,8 @@ def create_maintenance(
     current_user: User = Depends(get_current_admin_user),
 ):
     """Catat pemeliharaan baru — status item otomatis jadi Maintenance. Admin only."""
-    service = MaintenanceService()
-    m = service.create_maintenance(db, data, current_user)
-    return {"status": "success", "message": "Data pemeliharaan berhasil dicatat", "data": m.model_dump()}
+    m = MaintenanceService().create_maintenance(db, data, current_user)
+    return success("Data pemeliharaan berhasil dicatat", m.model_dump())
 
 
 @router.get("/{maintenance_id}")
@@ -53,9 +53,8 @@ def get_maintenance(
     maintenance_id: int,
     db: Session = Depends(get_db),
 ):
-    service = MaintenanceService()
-    m = service.get_maintenance_detail(db, maintenance_id)
-    return {"status": "success", "message": "Data pemeliharaan ditemukan", "data": m.model_dump()}
+    m = MaintenanceService().get_maintenance_detail(db, maintenance_id)
+    return success("Data pemeliharaan ditemukan", m.model_dump())
 
 
 @router.get("/{maintenance_id}/snapshot")
@@ -63,10 +62,9 @@ def get_maintenance_snapshot(
     maintenance_id: int,
     db: Session = Depends(get_db),
 ):
-    """Snapshot arsip pemeliharaan saat selesai/dibatalkan — public read."""
-    snapshot_svc = TransactionSnapshotService()
-    snap = snapshot_svc.get_snapshot(db, transaction_type="maintenance", transaction_id=maintenance_id)
-    return {"status": "success", "message": "Snapshot pemeliharaan ditemukan", "data": snap}
+    """Snapshot arsip pemeliharaan saat selesai/dibatalkan — wajib login."""
+    snap = TransactionSnapshotService().get_snapshot(db, transaction_type="maintenance", transaction_id=maintenance_id)
+    return success("Snapshot pemeliharaan ditemukan", snap)
 
 
 @router.put("/{maintenance_id}")
@@ -77,6 +75,5 @@ def update_maintenance(
     current_user: User = Depends(get_current_admin_user),
 ):
     """Update pemeliharaan — jika Completed + end_date → status item jadi Available."""
-    service = MaintenanceService()
-    m = service.update_maintenance(db, maintenance_id, data, current_user)
-    return {"status": "success", "message": "Data pemeliharaan berhasil diperbarui", "data": m.model_dump()}
+    m = MaintenanceService().update_maintenance(db, maintenance_id, data, current_user)
+    return success("Data pemeliharaan berhasil diperbarui", m.model_dump())

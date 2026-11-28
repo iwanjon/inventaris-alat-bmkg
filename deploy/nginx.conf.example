@@ -1,0 +1,78 @@
+# Contoh nginx untuk produksi (Linux atau Windows). Sesuaikan:
+#   - inventaris.example.go.id   nama server Anda
+#   - /opt/inventaris            folder aplikasi
+#   - lokasi sertifikat TLS
+# Lihat DEPLOY.md.
+
+# HTTP hanya mengalihkan ke HTTPS
+server {
+    listen 80;
+    server_name inventaris.example.go.id;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name inventaris.example.go.id;
+
+    ssl_certificate     /etc/ssl/inventaris/fullchain.pem;
+    ssl_certificate_key /etc/ssl/inventaris/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    server_tokens off;
+    client_max_body_size 25m;          # foto unggahan maksimal 20 MB
+
+    gzip on;
+    gzip_min_length 1024;
+    gzip_types text/css application/javascript application/json image/svg+xml;
+
+    # Hasil `npm run build`
+    root  /opt/inventaris/frontend/dist;
+    index index.html;
+
+    # ── Halaman frontend ──
+    location / {
+        try_files $uri $uri/ /index.html;
+
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options    "nosniff" always;
+        add_header X-Frame-Options           "DENY" always;
+        add_header Referrer-Policy           "strict-origin-when-cross-origin" always;
+        add_header Content-Security-Policy   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" always;
+        add_header Cache-Control             "no-cache" always;
+    }
+
+    # Nama file hasil build berubah setiap versi, jadi boleh disimpan lama
+    location /assets/ {
+        add_header Cache-Control             "public, max-age=31536000, immutable" always;
+        add_header Strict-Transport-Security "max-age=31536000" always;
+        add_header X-Content-Type-Options    "nosniff" always;
+    }
+
+    # ── Backend (header keamanannya dikirim oleh aplikasi) ──
+    location /api/ {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_set_header Host              $host;
+        # Ditimpa, bukan ditambahkan, agar alamat IP di log tidak bisa dipalsukan
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 120s;
+    }
+
+    location /uploads/ {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location = /health {
+        proxy_pass http://127.0.0.1:8001;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # /docs dan /openapi.json sengaja tidak diteruskan
+    location ~ ^/(docs|redoc|openapi\.json) {
+        return 404;
+    }
+}

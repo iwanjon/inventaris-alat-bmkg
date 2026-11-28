@@ -18,7 +18,7 @@ class ActivityLog(Base):
     extra_data = Column(Text, comment="Detail tambahan (JSON)")
     created_at = Column(DateTime, nullable=False, server_default=func.now())
 
-    user = relationship("User", back_populates="activity_logs", lazy="selectin")
+    user = relationship("User", back_populates="activity_logs", lazy="select")
 
     def __repr__(self):
         return f"<ActivityLog(id={self.id}, activity='{self.activity[:30]}...')>"

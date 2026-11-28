@@ -2,11 +2,19 @@
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
+from app.core.constants import BorrowStatus, HistorySource, ItemStatusId
+from app.core.locking import lock_row
+from app.core.logging_config import get_logger
+from app.core.upload import delete_upload
+from app.core.status_labels import status_label
 from app.models.borrow_detail import BorrowDetail
 from app.models.borrow_detail_item import BorrowDetailItem
 from app.models.borrow_transaction import BorrowTransaction
 from app.models.borrower import Borrower
 from app.models.inventory_item import InventoryItem
+from app.models.item_status_history import ItemStatusHistory
+from app.models.officer import Officer
+from app.models.return_ import Return
 from app.models.user import User
 from app.repositories.borrow_repository import BorrowRepository
 from app.repositories.inventory_component_repository import InventoryComponentRepository
@@ -16,12 +24,31 @@ from app.schemas.borrow import (
     SelectedItemResponse,
 )
 from app.services.activity_log_service import ActivityLogService
+from app.services.borrow_extension_service import summarize_extension
+from app.services.checks import reject_duplicate_items, require_reference
+from app.services.item_status import change_item_status, insert_rows, load_items_by_id, record_status_change
 from app.services.transaction_number_service import generate_transaction_number
-from app.services.transaction_snapshot_service import TransactionSnapshotService
-from app.core.logging_config import get_logger
-from app.core.status_labels import status_label
+from app.services.transaction_snapshot_service import TransactionSnapshotService, snapshot_officer_name
 
 logger = get_logger()
+
+NOT_FOUND = "Transaksi tidak ditemukan"
+
+
+def _selected_item_ids(details) -> list[int]:
+    """Gabungan ID barang dari seluruh detail request."""
+    return [item_id for detail in details for item_id in detail.inventory_item_ids]
+
+
+def _with_reason(activity: str, reason: str | None) -> str:
+    return f"{activity}. {reason}" if reason else activity
+
+
+def _iter_detail_items(tx: BorrowTransaction):
+    """Iterasi seluruh barang fisik pada sebuah transaksi: (detail, barang)."""
+    for detail in (tx.borrow_details or []):
+        for detail_item in (detail.borrow_detail_items or []):
+            yield detail, detail_item.inventory_item
 
 
 class BorrowService:
@@ -31,7 +58,7 @@ class BorrowService:
         self.log_svc = ActivityLogService()
         self.snapshot_svc = TransactionSnapshotService()
 
-    # ── Helper ──
+    # ── Helper respons ──
 
     def _build_details(self, tx) -> list[BorrowDetailResponse]:
         """Bangun daftar BorrowDetailResponse dari borrow_details transaksi."""
@@ -59,45 +86,60 @@ class BorrowService:
             ))
         return details
 
-    def _to_list_item(self, tx: BorrowTransaction, snapshot_data: dict | None = None) -> BorrowTransactionListResponse:
-        if snapshot_data:
-            b_data = snapshot_data.get("borrower")
-            borrower_type_val = (
-                b_data.get("borrower_type")
-                if b_data and b_data.get("borrower_type")
-                else (
-                    (tx.borrower.borrower_type.value if hasattr(tx.borrower.borrower_type, "value") else str(tx.borrower.borrower_type))
-                    if tx and tx.borrower and tx.borrower.borrower_type
-                    else None
-                )
+    def _resolve_details(self, tx, snapshot_data: dict | None) -> list[BorrowDetailResponse]:
+        """Detail barang dari snapshot arsip jika ada, selain itu dari data live."""
+        if not (snapshot_data and snapshot_data.get("details")):
+            return self._build_details(tx)
+        return [
+            BorrowDetailResponse(
+                id=d.get("id") or 0,
+                component=ComponentBrief(**d["component"]) if d.get("component") else None,
+                quantity=d.get("quantity") or len(d.get("selected_items") or []),
+                selected_items=[SelectedItemResponse(**it) for it in (d.get("selected_items") or [])],
             )
-            borrower_obj = BorrowerBrief(
-                id=b_data.get("id") or (tx.borrower.id if tx.borrower else 0),
-                borrower_name=b_data.get("borrower_name") or b_data.get("name") or (tx.borrower.borrower_name if tx.borrower else ""),
-                borrower_type=borrower_type_val,
-            ) if (b_data or tx.borrower) else None
+            for d in snapshot_data["details"]
+        ]
 
-            o_data = snapshot_data.get("officer")
-            officer_name = (o_data.get("officer_name") or o_data.get("name")) if o_data else (tx.officer.officer_name if tx.officer else None)
+    def _resolve_borrower(self, tx, snapshot_data: dict | None) -> BorrowerBrief | None:
+        """Peminjam dari snapshot arsip jika ada, selain itu dari data live."""
+        if not snapshot_data:
+            return BorrowerBrief.model_validate(tx.borrower) if tx.borrower else None
 
-            if "details" in snapshot_data and snapshot_data["details"]:
-                details = [
-                    BorrowDetailResponse(
-                        id=d.get("id") or 0,
-                        component=ComponentBrief(**d["component"]) if d.get("component") else None,
-                        quantity=d.get("quantity") or len(d.get("selected_items") or []),
-                        selected_items=[SelectedItemResponse(**it) for it in (d.get("selected_items") or [])],
-                    )
-                    for d in snapshot_data["details"]
-                ]
-            else:
-                details = self._build_details(tx)
+        b_data = snapshot_data.get("borrower")
+        if b_data and b_data.get("borrower_type"):
+            borrower_type = b_data.get("borrower_type")
+        elif tx and tx.borrower and tx.borrower.borrower_type:
+            live_type = tx.borrower.borrower_type
+            borrower_type = live_type.value if hasattr(live_type, "value") else str(live_type)
         else:
-            borrower_obj = BorrowerBrief.model_validate(tx.borrower) if tx.borrower else None
-            officer_name = tx.officer.officer_name if tx.officer else None
-            details = self._build_details(tx)
+            borrower_type = None
 
-        total_items = sum(d.quantity for d in details)
+        if not (b_data or tx.borrower):
+            return None
+        return BorrowerBrief(
+            id=b_data.get("id") or (tx.borrower.id if tx.borrower else 0),
+            borrower_name=b_data.get("borrower_name") or b_data.get("name") or (tx.borrower.borrower_name if tx.borrower else ""),
+            borrower_type=borrower_type,
+        )
+
+    def _resolve_officer(self, tx, snapshot_data: dict | None) -> OfficerBrief | None:
+        """Petugas dari snapshot arsip jika ada, selain itu dari data live."""
+        o_data = snapshot_data.get("officer") if snapshot_data else None
+        if o_data:
+            return OfficerBrief(
+                id=o_data.get("id") or 0,
+                officer_name=o_data.get("officer_name") or o_data.get("name") or "",
+                nip=o_data.get("nip"),
+                position=o_data.get("position"),
+                institution=o_data.get("institution"),
+            )
+        return OfficerBrief.model_validate(tx.officer) if tx.officer else None
+
+    def _to_list_item(self, tx: BorrowTransaction, snapshot_data: dict | None = None) -> BorrowTransactionListResponse:
+        borrower_obj = self._resolve_borrower(tx, snapshot_data)
+        officer_name = snapshot_officer_name(snapshot_data, tx)
+        details = self._resolve_details(tx, snapshot_data)
+
         return BorrowTransactionListResponse(
             id=tx.id,
             transaction_number=tx.transaction_number,
@@ -110,7 +152,7 @@ class BorrowService:
             status=tx.status,
             signed_document=tx.signed_document,
             items_count=len(details),
-            total_items=total_items,
+            total_items=sum(d.quantity for d in details),
             details=details,
             created_at=tx.created_at,
         )
@@ -119,64 +161,9 @@ class BorrowService:
         snap = self.snapshot_svc.get_snapshot(db, "borrow", tx.id)
         snapshot_data = snap.get("snapshot_data") if snap else None
 
-        if snapshot_data:
-            b_data = snapshot_data.get("borrower")
-            borrower_type_val = (
-                b_data.get("borrower_type")
-                if b_data and b_data.get("borrower_type")
-                else (
-                    (tx.borrower.borrower_type.value if hasattr(tx.borrower.borrower_type, "value") else str(tx.borrower.borrower_type))
-                    if tx and tx.borrower and tx.borrower.borrower_type
-                    else None
-                )
-            )
-            borrower_obj = BorrowerBrief(
-                id=b_data.get("id") or (tx.borrower.id if tx.borrower else 0),
-                borrower_name=b_data.get("borrower_name") or b_data.get("name") or (tx.borrower.borrower_name if tx.borrower else ""),
-                borrower_type=borrower_type_val,
-            ) if (b_data or tx.borrower) else None
-
-            o_data = snapshot_data.get("officer")
-            officer_obj = OfficerBrief(
-                id=o_data.get("id") or 0,
-                officer_name=o_data.get("officer_name") or o_data.get("name") or "",
-                nip=o_data.get("nip"),
-                position=o_data.get("position"),
-                institution=o_data.get("institution"),
-            ) if o_data else (OfficerBrief.model_validate(tx.officer) if tx.officer else None)
-
-            if "details" in snapshot_data and snapshot_data["details"]:
-                details = [
-                    BorrowDetailResponse(
-                        id=d.get("id") or 0,
-                        component=ComponentBrief(**d["component"]) if d.get("component") else None,
-                        quantity=d.get("quantity") or len(d.get("selected_items") or []),
-                        selected_items=[SelectedItemResponse(**it) for it in (d.get("selected_items") or [])],
-                    )
-                    for d in snapshot_data["details"]
-                ]
-            else:
-                details = self._build_details(tx)
-        else:
-            borrower_obj = BorrowerBrief.model_validate(tx.borrower) if tx.borrower else None
-            officer_obj = OfficerBrief.model_validate(tx.officer) if tx.officer else None
-            details = self._build_details(tx)
-
-        # Sertakan ringkasan perpanjangan jika ada (maks 1)
-        ext_summary = None
-        try:
-            exts = tx.extensions or []
-            if exts:
-                for ext in exts:
-                    ext_summary = {
-                        "id": ext.id,
-                        "status": ext.status,
-                        "new_date": ext.requested_return_date.isoformat() if ext.requested_return_date else None,
-                        "reason": ext.reason,
-                    }
-                    break
-        except Exception:
-            ext_summary = None  # graceful fallback
+        borrower_obj = self._resolve_borrower(tx, snapshot_data)
+        officer_obj = self._resolve_officer(tx, snapshot_data)
+        details = self._resolve_details(tx, snapshot_data)
 
         return BorrowTransactionResponse(
             id=tx.id,
@@ -193,12 +180,85 @@ class BorrowService:
             item_description=tx.item_description,
             purpose=tx.purpose,
             details=details,
-            extension=ext_summary,
+            extension=summarize_extension(tx),
             created_at=tx.created_at,
         )
 
+    def _reload_detail(self, db: Session, transaction_id: int) -> BorrowTransactionResponse:
+        """Muat ulang transaksi beserta relasinya lalu bentuk respons detail."""
+        return self._to_detail(self.repo.get_with_details(db, transaction_id), db)
+
+    # ── Helper umum ──
+
+    def _require(self, tx: BorrowTransaction | None) -> BorrowTransaction:
+        if not tx:
+            raise HTTPException(status_code=404, detail=NOT_FOUND)
+        return tx
+
+    def _log(self, db: Session, tx_id: int, user_id: int | None, activity: str) -> None:
+        """Catat log aktivitas yang menunjuk ke satu transaksi peminjaman."""
+        self.log_svc.log(db, user_id=user_id, activity=activity,
+                         reference_table="borrow_transactions", reference_id=tx_id,
+                         reference_path=f"/borrow/transactions/{tx_id}")
+
+    def _release_held_items(self, db: Session, tx: BorrowTransaction, user_id: int) -> None:
+        """Kembalikan barang yang Ditahan oleh transaksi ini menjadi Tersedia."""
+        for _, item in _iter_detail_items(tx):
+            if item and item.status_id == ItemStatusId.ON_HOLD:
+                change_item_status(db, item, ItemStatusId.AVAILABLE,
+                                   source=HistorySource.BORROW, borrow_id=tx.id, user_id=user_id)
+
+    def _add_detail(self, db: Session, borrow_id: int, component_id: int, quantity: int) -> BorrowDetail:
+        """Tambah satu borrow_detail dan flush agar ID-nya tersedia."""
+        bd = BorrowDetail(borrow_id=borrow_id, inventory_component_id=component_id, quantity=quantity)
+        db.add(bd)
+        db.flush()
+        return bd
+
+    def _lock(self, db: Session, transaction_id: int) -> BorrowTransaction:
+        """Kunci transaksi sebelum mengubah statusnya, lalu muat beserta relasinya."""
+        self._require(lock_row(db, BorrowTransaction, transaction_id))
+        return self.repo.get_with_details(db, transaction_id)
 
     # ── Create ──
+
+    def _validate_new_detail(self, db: Session, detail, item_map: dict[int, InventoryItem]) -> None:
+        """Validasi satu detail pengajuan: unit, SN yang dipilih, jumlah, dan stok."""
+        comp = self.comp_repo.get(db, detail.inventory_component_id)
+        if not comp:
+            raise HTTPException(status_code=404, detail=f"Unit ID {detail.inventory_component_id} tidak ditemukan")
+        if comp.deleted_at is not None:
+            raise HTTPException(status_code=400, detail=f"Unit '{comp.item_name}' sudah dihapus dan tidak bisa dipinjam")
+
+        item_ids = detail.inventory_item_ids
+        if not item_ids:
+            raise HTTPException(status_code=400, detail="inventory_item_ids wajib diisi (minimal 1 SN)")
+
+        # Validasi setiap item yang dipilih
+        for item_id in item_ids:
+            item = item_map.get(item_id)
+            if not item or item.inventory_component_id != detail.inventory_component_id:
+                raise HTTPException(status_code=404, detail=f"Item ID {item_id} tidak ditemukan pada unit '{comp.item_name}'")
+            if item.status_id != ItemStatusId.AVAILABLE:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Item SN '{item.serial_number or '-'}' pada unit '{comp.item_name}' tidak tersedia (status: {item.status.status_name if item.status else 'N/A'})",
+                )
+
+        # Pastikan quantity == jumlah SN yang dipilih
+        if detail.quantity is not None and detail.quantity != len(item_ids):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Quantity ({detail.quantity}) tidak sesuai dengan jumlah SN yang dipilih ({len(item_ids)}) pada unit '{comp.item_name}'",
+            )
+
+        # Pastikan tidak melebihi stok Available
+        available = self.comp_repo.get_available_quantity(db, comp.id)
+        if len(item_ids) > available:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Stok tidak mencukupi: '{comp.item_name}'. Diminta {len(item_ids)}, tersedia {available}",
+            )
 
     def create_borrow(self, db: Session, data: BorrowTransactionCreate, current_user: User) -> BorrowTransactionResponse:
         # validasi borrower
@@ -209,51 +269,14 @@ class BorrowService:
             raise HTTPException(status_code=400, detail="Peminjam sudah dihapus dan tidak bisa digunakan untuk transaksi baru")
 
         # Fetch all selected items in ONE query to avoid N+1 per serial number.
-        all_item_ids = [
-            item_id
-            for detail in data.details
-            for item_id in detail.inventory_item_ids
-        ]
-        items = db.query(InventoryItem).filter(InventoryItem.id.in_(all_item_ids)).all() if all_item_ids else []
-        item_map = {item.id: item for item in items}
+        # Dikunci sampai commit supaya barang yang sama tidak bisa dipinjam dua kali.
+        require_reference(db, Officer, data.issued_by, "Petugas")
+        item_map = load_items_by_id(db, _selected_item_ids(data.details), lock=True)
+        reject_duplicate_items(_selected_item_ids(data.details), item_map)
 
         # validasi setiap detail + SN yang dipilih
         for detail in data.details:
-            comp = self.comp_repo.get(db, detail.inventory_component_id)
-            if not comp:
-                raise HTTPException(status_code=404, detail=f"Unit ID {detail.inventory_component_id} tidak ditemukan")
-            if comp.deleted_at is not None:
-                raise HTTPException(status_code=400, detail=f"Unit '{comp.item_name}' sudah dihapus dan tidak bisa dipinjam")
-
-            item_ids = detail.inventory_item_ids
-            if not item_ids:
-                raise HTTPException(status_code=400, detail="inventory_item_ids wajib diisi (minimal 1 SN)")
-
-            # Validasi setiap item yang dipilih
-            for item_id in item_ids:
-                item = item_map.get(item_id)
-                if not item or item.inventory_component_id != detail.inventory_component_id:
-                    raise HTTPException(status_code=404, detail=f"Item ID {item_id} tidak ditemukan pada unit '{comp.item_name}'")
-                if item.status_id != 1:  # Available
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"Item SN '{item.serial_number or '-'}' pada unit '{comp.item_name}' tidak tersedia (status: {item.status.status_name if item.status else 'N/A'})",
-                    )
-
-            # Pastikan quantity == jumlah SN yang dipilih
-            if detail.quantity is not None and detail.quantity != len(item_ids):
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Quantity ({detail.quantity}) tidak sesuai dengan jumlah SN yang dipilih ({len(item_ids)}) pada unit '{comp.item_name}'",
-                )
-
-            # Pastikan tidak melebihi stok Available
-            available = self.comp_repo.get_available_quantity(db, comp.id)
-            if len(item_ids) > available:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Stok tidak mencukupi: '{comp.item_name}'. Diminta {len(item_ids)}, tersedia {available}",
-                )
+            self._validate_new_detail(db, detail, item_map)
 
         # Semua peminjaman start dengan status "Menunggu" — menunggu admin approve
         tx_number, tx_seq = generate_transaction_number(db, "borrow")
@@ -267,42 +290,26 @@ class BorrowService:
             photo=data.photo.strip() if data.photo else None,
             item_description=data.item_description.strip() if data.item_description else None,
             purpose=data.purpose.strip() if data.purpose else None,
-            status="Pending",
+            status=BorrowStatus.PENDING,
         )
         db.add(tx)
         db.flush()
 
         for detail in data.details:
             item_ids = detail.inventory_item_ids
-            qty = detail.quantity or len(item_ids)
-            bd = BorrowDetail(
-                borrow_id=tx.id,
-                inventory_component_id=detail.inventory_component_id,
-                quantity=qty,
-            )
-            db.add(bd)
-            db.flush()
+            bd = self._add_detail(db, tx.id, detail.inventory_component_id, detail.quantity or len(item_ids))
 
             # Simpan item-item yang dipilih ke borrow_detail_items
-            for item_id in item_ids:
-                db.add(BorrowDetailItem(
-                    borrow_detail_id=bd.id,
-                    inventory_item_id=item_id,
-                ))
-            # Set item ke status Ditahan (id=7) selama status Menunggu
-            from app.services.inventory_service import InventoryService
-            inv_svc = InventoryService()
+            insert_rows(db, BorrowDetailItem, [
+                {"borrow_detail_id": bd.id, "inventory_item_id": item_id} for item_id in item_ids
+            ])
+            # Barang Ditahan selama transaksi berstatus Menunggu
             for item_id in item_ids:
                 item = item_map.get(item_id)
-                if item and item.status_id == 1:  # Available → Ditahan
-                    item.status_id = 7  # Ditahan
-                    inv_svc._write_history(db,
-                        item_id=item.id,
-                        component_id=item.inventory_component_id,
-                        from_status_id=1, to_status_id=7,
-                        source="BORROW",
-                        borrow_id=tx.id,
-                        user_id=current_user.id,
+                if item and item.status_id == ItemStatusId.AVAILABLE:
+                    change_item_status(
+                        db, item, ItemStatusId.ON_HOLD,
+                        source=HistorySource.BORROW, borrow_id=tx.id, user_id=current_user.id,
                         notes=f"Barang ditahan untuk pengajuan peminjaman #{tx.transaction_number or tx.id}",
                     )
 
@@ -312,12 +319,10 @@ class BorrowService:
 
         logger.info("Peminjaman %s dibuat oleh %s (peminjam=%s)", tx.transaction_number or tx.id, current_user.full_name, data.borrower_id)
 
-        self.log_svc.log(db, user_id=current_user.id,
-                         activity=f"{current_user.full_name} membuat peminjaman #{tx.id} (Menunggu persetujuan)",
-                         reference_table="borrow_transactions", reference_id=tx.id,
-                         reference_path=f"/borrow/transactions/{tx.id}")
+        self._log(db, tx.id, current_user.id,
+                  f"{current_user.full_name} membuat peminjaman #{tx.id} (Menunggu persetujuan)")
 
-        return self._to_detail(self.repo.get_with_details(db, tx.id), db)
+        return self._reload_detail(db, tx.id)
 
     # ── Read ──
 
@@ -328,166 +333,107 @@ class BorrowService:
         if not txs:
             return [], total
 
-        from app.models.transaction_snapshot import TransactionSnapshot
-        snapshots = (
-            db.query(TransactionSnapshot)
-            .filter(
-                TransactionSnapshot.transaction_type == "borrow",
-                TransactionSnapshot.transaction_id.in_([t.id for t in txs]),
-            )
-            .all()
-        )
-        snap_map = {s.transaction_id: s.snapshot_data for s in snapshots if s.snapshot_data}
+        snap_map = self.snapshot_svc.get_snapshot_map(db, "borrow", [t.id for t in txs])
         return [self._to_list_item(tx, snapshot_data=snap_map.get(tx.id)) for tx in txs], total
 
-
     def get_transaction_detail(self, db: Session, transaction_id: int) -> BorrowTransactionResponse:
-        tx = self.repo.get_with_details(db, transaction_id)
-        if not tx:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
+        tx = self._require(self.repo.get_with_details(db, transaction_id))
         return self._to_detail(tx, db)
 
     # ── Approval ──
 
-    def approve_borrow(self, db: Session, transaction_id: int, current_user: User) -> BorrowTransactionResponse:
-        tx = self.repo.get_with_details(db, transaction_id)
-        if not tx:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
-        if tx.status != "Pending":
+    def approve_borrow(
+        self, db: Session, transaction_id: int, current_user: User, reason: str | None = None,
+    ) -> BorrowTransactionResponse:
+        tx = self._lock(db, transaction_id)
+        if tx.status != BorrowStatus.PENDING:
             raise HTTPException(status_code=409, detail="Hanya transaksi dengan status Menunggu yang bisa disetujui")
 
         if not tx.signed_document:
             raise HTTPException(status_code=409, detail="Dokumen tertandatangan harus diunggah terlebih dahulu sebelum menyetujui peminjaman")
 
         # Validasi ulang: semua item yang dipilih masih Ditahan (milik transaksi ini)
-        for detail in tx.borrow_details:
-            for bdi in detail.borrow_detail_items:
-                item = bdi.inventory_item
-                if item.status_id != 7:  # Not Ditahan — mungkin sudah diambil transaksi lain
-                    raise HTTPException(
-                        status_code=409,
-                        detail=f"Item SN '{item.serial_number or '-'}' pada unit '{detail.inventory_component.item_name}' "
-                               f"sudah tidak tersedia (status: {item.status.status_name if item.status else 'N/A'})",
-                    )
+        for detail, item in _iter_detail_items(tx):
+            if item.status_id != ItemStatusId.ON_HOLD:  # mungkin sudah diambil transaksi lain
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Item SN '{item.serial_number or '-'}' pada unit '{detail.inventory_component.item_name}' "
+                           f"sudah tidak tersedia (status: {item.status.status_name if item.status else 'N/A'})",
+                )
 
         # Set status ke Borrowed
-        tx.status = "Borrowed"
+        tx.status = BorrowStatus.BORROWED
 
         # Mark item yang dipilih sebagai "Borrowed" dan catat riwayat
-        from app.services.inventory_service import InventoryService
-        inv_svc = InventoryService()
-        for detail in tx.borrow_details:
-            for bdi in detail.borrow_detail_items:
-                item = bdi.inventory_item
-                if item.status_id == 7:  # Ditahan → Borrowed
-                    item.status_id = 2  # Borrowed
-                    # Catat riwayat status
-                    inv_svc._write_history(db,
-                        item_id=item.id,
-                        component_id=item.inventory_component_id,
-                        from_status_id=7, to_status_id=2,
-                        source="BORROW",
-                        borrow_id=tx.id,
-                        user_id=current_user.id,
-                        notes=f"Peminjaman #{tx.transaction_number or tx.id} disetujui",
-                    )
-
+        for _, item in _iter_detail_items(tx):
+            if item.status_id == ItemStatusId.ON_HOLD:
+                change_item_status(
+                    db, item, ItemStatusId.BORROWED,
+                    source=HistorySource.BORROW, borrow_id=tx.id, user_id=current_user.id,
+                    notes=f"Peminjaman #{tx.transaction_number or tx.id} disetujui",
+                )
 
         db.commit()
         db.refresh(tx)
 
         logger.info("Peminjaman %s disetujui oleh %s", tx.transaction_number or transaction_id, current_user.full_name)
 
-        self.log_svc.log(db, user_id=current_user.id,
-                         activity=f"{current_user.full_name} menyetujui peminjaman #{transaction_id}",
-                         reference_table="borrow_transactions", reference_id=tx.id,
-                         reference_path=f"/borrow/transactions/{tx.id}")
+        self._log(db, tx.id, current_user.id,
+                  _with_reason(f"{current_user.full_name} menyetujui peminjaman #{transaction_id}", reason))
 
-        return self._to_detail(self.repo.get_with_details(db, tx.id), db)
+        return self._reload_detail(db, tx.id)
 
     def reject_borrow(self, db: Session, transaction_id: int, reason: str | None, current_user: User) -> BorrowTransactionResponse:
-        tx = self.repo.get_with_details(db, transaction_id)
-        if not tx:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
-        if tx.status != "Pending":
+        tx = self._lock(db, transaction_id)
+        if tx.status != BorrowStatus.PENDING:
             raise HTTPException(status_code=409, detail="Hanya transaksi dengan status Menunggu yang bisa ditolak")
 
-        # Kembalikan item dari Ditahan ke Available
-        from app.services.inventory_service import InventoryService
-        inv_svc = InventoryService()
-        for detail in tx.borrow_details:
-            for bdi in detail.borrow_detail_items:
-                item = bdi.inventory_item
-                if item.status_id == 7:  # Ditahan → Available
-                    item.status_id = 1  # Available
-                    inv_svc._write_history(db,
-                        item_id=item.id, component_id=item.inventory_component_id,
-                        from_status_id=7, to_status_id=1,
-                        source="BORROW", borrow_id=tx.id,
-                        user_id=current_user.id,
-                    )
+        self._release_held_items(db, tx, current_user.id)
 
-        tx.status = "Cancelled"
+        tx.status = BorrowStatus.CANCELLED
         self.snapshot_svc.create_borrow_snapshot(db, tx, archived_by=current_user.id)
         db.commit()
         db.refresh(tx)
 
         logger.info("Peminjaman %s ditolak oleh %s", tx.transaction_number or transaction_id, current_user.full_name)
 
-        log_msg = f"{current_user.full_name} menolak peminjaman #{transaction_id}"
-        if reason:
-            log_msg += f". {reason}"
-        self.log_svc.log(db, user_id=current_user.id, activity=log_msg,
-                         reference_table="borrow_transactions", reference_id=tx.id,
-                         reference_path=f"/borrow/transactions/{tx.id}")
+        self._log(db, tx.id, current_user.id,
+                  _with_reason(f"{current_user.full_name} menolak peminjaman #{transaction_id}", reason))
 
-        return self._to_detail(self.repo.get_with_details(db, tx.id), db)
+        return self._reload_detail(db, tx.id)
 
     def cancel_borrow(self, db: Session, transaction_id: int, current_user: User) -> BorrowTransactionResponse:
         """Batalkan transaksi yang sedang Dipinjam — Admin only."""
-        tx = self.repo.get_with_details(db, transaction_id)
-        if not tx:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
-        if tx.status != "Borrowed":
+        tx = self._lock(db, transaction_id)
+        if tx.status != BorrowStatus.BORROWED:
             raise HTTPException(status_code=409, detail="Hanya transaksi dengan status Dipinjam yang bisa dibatalkan")
 
-        tx.status = "Cancelled"
+        tx.status = BorrowStatus.CANCELLED
         self._return_selected_items_to_available(db, tx)
         # Catat riwayat status untuk setiap item
-        from app.services.inventory_service import InventoryService
-        inv_svc = InventoryService()
-        for d in tx.borrow_details:
-            for bdi in d.borrow_detail_items:
-                item = bdi.inventory_item
-                if item.status_id == 1 and item.status:  # seharusnya Available setelah _return
-                    inv_svc._write_history(db,
-                        item_id=item.id,
-                        component_id=item.inventory_component_id,
-                        from_status_id=2, to_status_id=1,  # Borrowed → Available
-                        source="BORROW",
-                        borrow_id=tx.id,
-                        user_id=current_user.id,
-                    )
+        for _, item in _iter_detail_items(tx):
+            if item.status_id == ItemStatusId.AVAILABLE and item.status:  # seharusnya Available setelah _return
+                record_status_change(
+                    db, item_id=item.id, component_id=item.inventory_component_id,
+                    from_status_id=ItemStatusId.BORROWED, to_status_id=ItemStatusId.AVAILABLE,
+                    source=HistorySource.BORROW, borrow_id=tx.id, user_id=current_user.id,
+                )
         self.snapshot_svc.create_borrow_snapshot(db, tx, archived_by=current_user.id)
         db.commit()
         db.refresh(tx)
 
         logger.info("Peminjaman %s dibatalkan oleh %s", tx.transaction_number or transaction_id, current_user.full_name)
 
-        self.log_svc.log(db, user_id=current_user.id,
-                         activity=f"{current_user.full_name} membatalkan peminjaman #{transaction_id}",
-                         reference_table="borrow_transactions", reference_id=tx.id,
-                         reference_path=f"/borrow/transactions/{tx.id}")
+        self._log(db, tx.id, current_user.id,
+                  f"{current_user.full_name} membatalkan peminjaman #{transaction_id}")
 
-        return self._to_detail(self.repo.get_with_details(db, tx.id), db)
+        return self._reload_detail(db, tx.id)
 
     def _return_selected_items_to_available(self, db: Session, tx) -> None:
         """Kembalikan item yang dipinjam ke status Available (untuk cancel/return)."""
-        for d in tx.borrow_details:
-            for bdi in d.borrow_detail_items:
-                item = bdi.inventory_item
-                if item.status_id == 2:  # Borrowed
-                    item.status_id = 1  # Available
+        for _, item in _iter_detail_items(tx):
+            if item.status_id == ItemStatusId.BORROWED:
+                item.status_id = ItemStatusId.AVAILABLE
 
     def get_selected_items(self, tx) -> dict[int, list[InventoryItem]]:
         """Dapatkan dictionary mapping component_id → list of items per borrow_detail."""
@@ -502,43 +448,26 @@ class BorrowService:
 
     # ── Update ──
 
-    def update_borrow(self, db: Session, transaction_id: int, data, current_user: User) -> BorrowTransactionResponse:
-        """Update transaksi peminjaman.
-        - Status Menunggu: boleh edit peminjam, tanggal, petugas, dan daftar barang.
-        - Status Dipinjam: hanya boleh edit tanggal rencana kembali & petugas (metadata).
-        - Status Dikembalikan / Dibatalkan: tidak bisa diedit."""
-        tx = self.repo.get_with_details(db, transaction_id)
-        if not tx:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
+    def _apply_metadata_changes(self, db: Session, tx: BorrowTransaction, update_data: dict, is_pending: bool) -> None:
+        """Terapkan perubahan selain daftar barang. Sebagian field hanya boleh saat Menunggu."""
 
-        if tx.status not in ("Pending", "Borrowed"):
-            raise HTTPException(
-                status_code=409,
-                detail=f"Transaksi dengan status '{status_label(tx.status)}' tidak bisa diedit. "
-                       f"Hanya status Menunggu dan Dipinjam yang bisa diedit.",
-            )
-
-        from app.services.inventory_service import InventoryService
-        inv_svc = InventoryService()
-        update_data = data.model_dump(exclude_unset=True)
-
-        is_pending = tx.status == "Pending"
-
-        # Validasi & update metadata
-        if "borrow_date" in update_data and update_data["borrow_date"] is not None:
+        def require_pending(message: str) -> None:
             if not is_pending:
-                raise HTTPException(status_code=400, detail="Tanggal pinjam hanya bisa diubah saat status Menunggu")
+                raise HTTPException(status_code=400, detail=message)
+
+        if update_data.get("borrow_date") is not None:
+            require_pending("Tanggal pinjam hanya bisa diubah saat status Menunggu")
             tx.borrow_date = update_data["borrow_date"]
 
-        if "expected_return_date" in update_data and update_data["expected_return_date"] is not None:
+        if update_data.get("expected_return_date") is not None:
             tx.expected_return_date = update_data["expected_return_date"]
 
         if "issued_by" in update_data:
+            require_reference(db, Officer, update_data["issued_by"], "Petugas")
             tx.issued_by = update_data["issued_by"] if update_data["issued_by"] else None
 
-        if "borrower_id" in update_data and update_data["borrower_id"] is not None:
-            if not is_pending:
-                raise HTTPException(status_code=400, detail="Peminjam hanya bisa diubah saat status Menunggu")
+        if update_data.get("borrower_id") is not None:
+            require_pending("Peminjam hanya bisa diubah saat status Menunggu")
             borrower = db.query(Borrower).filter(Borrower.id == update_data["borrower_id"]).first()
             if not borrower:
                 raise HTTPException(status_code=404, detail="Data peminjam tidak ditemukan")
@@ -550,15 +479,92 @@ class BorrowService:
             tx.photo = update_data["photo"].strip() if update_data["photo"] else None
 
         # Deskripsi & tujuan barang — hanya bisa diubah saat Pending
-        if "item_description" in update_data and update_data["item_description"] is not None:
-            if not is_pending:
-                raise HTTPException(status_code=400, detail="Deskripsi barang hanya bisa diubah saat status Menunggu")
+        if update_data.get("item_description") is not None:
+            require_pending("Deskripsi barang hanya bisa diubah saat status Menunggu")
             tx.item_description = update_data["item_description"].strip()
 
-        if "purpose" in update_data and update_data["purpose"] is not None:
-            if not is_pending:
-                raise HTTPException(status_code=400, detail="Tujuan barang hanya bisa diubah saat status Menunggu")
+        if update_data.get("purpose") is not None:
+            require_pending("Tujuan barang hanya bisa diubah saat status Menunggu")
             tx.purpose = update_data["purpose"].strip()
+
+    def _validate_replacement_detail(
+        self, db: Session, tx: BorrowTransaction, detail, item_map: dict[int, InventoryItem],
+    ) -> None:
+        """Validasi satu detail pengganti saat mengedit transaksi Menunggu."""
+        comp = self.comp_repo.get(db, detail.inventory_component_id)
+        if not comp:
+            raise HTTPException(status_code=404, detail=f"Unit ID {detail.inventory_component_id} tidak ditemukan")
+        item_ids = detail.inventory_item_ids
+        if not item_ids:
+            raise HTTPException(status_code=400, detail="inventory_item_ids wajib diisi (minimal 1 SN)")
+        for item_id in item_ids:
+            item = item_map.get(item_id)
+            if not item or item.inventory_component_id != detail.inventory_component_id:
+                raise HTTPException(status_code=404, detail=f"Item ID {item_id} tidak ditemukan pada unit '{comp.item_name}'")
+            # Item baru harus Available, atau sudah milik transaksi ini (Ditahan)
+            is_owned = any(
+                item_id == bdi.inventory_item_id
+                for d in (tx.borrow_details or [])
+                for bdi in (d.borrow_detail_items or [])
+            )
+            if item.status_id != ItemStatusId.AVAILABLE and not is_owned:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Item SN '{item.serial_number or '-'}' pada unit '{comp.item_name}' tidak tersedia",
+                )
+
+    def _replace_details(self, db: Session, tx: BorrowTransaction, new_details, current_user: User) -> None:
+        """Ganti seluruh daftar barang transaksi Menunggu."""
+        if not new_details:
+            raise HTTPException(status_code=400, detail="Minimal 1 unit harus dipilih")
+
+        # Fetch all selected items in ONE query to avoid N+1 per serial number.
+        item_map = load_items_by_id(db, _selected_item_ids(new_details), lock=True)
+        reject_duplicate_items(_selected_item_ids(new_details), item_map)
+
+        # Validasi setiap detail baru (data.details adalah objek Pydantic, bukan dict)
+        for detail in new_details:
+            self._validate_replacement_detail(db, tx, detail, item_map)
+
+        # Kembalikan semua item lama dari Ditahan → Available
+        self._release_held_items(db, tx, current_user.id)
+
+        # Hapus borrow_detail_items & borrow_details lama
+        for d in list(tx.borrow_details or []):
+            for bdi in list(d.borrow_detail_items or []):
+                db.delete(bdi)
+            db.delete(d)
+        db.flush()
+
+        # Buat borrow_details baru + borrow_detail_items
+        for detail in new_details:
+            bd = self._add_detail(db, tx.id, detail.inventory_component_id, len(detail.inventory_item_ids))
+            insert_rows(db, BorrowDetailItem, [
+                {"borrow_detail_id": bd.id, "inventory_item_id": item_id} for item_id in detail.inventory_item_ids
+            ])
+            for item_id in detail.inventory_item_ids:
+                item = item_map.get(item_id)
+                if item and item.status_id == ItemStatusId.AVAILABLE:  # Available → Ditahan
+                    item.status_id = ItemStatusId.ON_HOLD
+
+    def update_borrow(self, db: Session, transaction_id: int, data, current_user: User) -> BorrowTransactionResponse:
+        """Update transaksi peminjaman.
+        - Status Menunggu: boleh edit peminjam, tanggal, petugas, dan daftar barang.
+        - Status Dipinjam: hanya boleh edit tanggal rencana kembali & petugas (metadata).
+        - Status Dikembalikan / Dibatalkan: tidak bisa diedit."""
+        tx = self._lock(db, transaction_id)
+
+        if tx.status not in (BorrowStatus.PENDING, BorrowStatus.BORROWED):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Transaksi dengan status '{status_label(tx.status)}' tidak bisa diedit. "
+                       f"Hanya status Menunggu dan Dipinjam yang bisa diedit.",
+            )
+
+        is_pending = tx.status == BorrowStatus.PENDING
+
+        # Validasi & update metadata
+        self._apply_metadata_changes(db, tx, data.model_dump(exclude_unset=True), is_pending)
 
         # Validasi tanggal: expected_return_date >= borrow_date
         if tx.expected_return_date < tx.borrow_date:
@@ -568,107 +574,35 @@ class BorrowService:
         if data.details is not None:
             if not is_pending:
                 raise HTTPException(status_code=400, detail="Daftar barang hanya bisa diubah saat status Menunggu")
-
-            new_details = data.details
-            if not new_details:
-                raise HTTPException(status_code=400, detail="Minimal 1 unit harus dipilih")
-
-            # Fetch all selected items in ONE query to avoid N+1 per serial number.
-            all_item_ids = [
-                item_id
-                for detail in new_details
-                for item_id in detail.inventory_item_ids
-            ]
-            items = db.query(InventoryItem).filter(InventoryItem.id.in_(all_item_ids)).all() if all_item_ids else []
-            item_map = {item.id: item for item in items}
-
-            # Validasi setiap detail baru (data.details adalah objek Pydantic, bukan dict)
-            for detail in new_details:
-                comp = self.comp_repo.get(db, detail.inventory_component_id)
-                if not comp:
-                    raise HTTPException(status_code=404, detail=f"Unit ID {detail.inventory_component_id} tidak ditemukan")
-                item_ids = detail.inventory_item_ids
-                if not item_ids:
-                    raise HTTPException(status_code=400, detail="inventory_item_ids wajib diisi (minimal 1 SN)")
-                for item_id in item_ids:
-                    item = item_map.get(item_id)
-                    if not item or item.inventory_component_id != detail.inventory_component_id:
-                        raise HTTPException(status_code=404, detail=f"Item ID {item_id} tidak ditemukan pada unit '{comp.item_name}'")
-                    # Item baru harus Available, atau sudah milik transaksi ini (Ditahan)
-                    is_owned = any(
-                        item_id == bdi.inventory_item_id
-                        for d in (tx.borrow_details or [])
-                        for bdi in (d.borrow_detail_items or [])
-                    )
-                    if item.status_id != 1 and not is_owned:
-                        raise HTTPException(
-                            status_code=409,
-                            detail=f"Item SN '{item.serial_number or '-'}' pada unit '{comp.item_name}' tidak tersedia",
-                        )
-
-            # Kembalikan semua item lama dari Ditahan → Available
-            for d in (tx.borrow_details or []):
-                for bdi in (d.borrow_detail_items or []):
-                    item = bdi.inventory_item
-                    if item and item.status_id == 7:  # Ditahan → Available
-                        item.status_id = 1
-                        inv_svc._write_history(db,
-                            item_id=item.id, component_id=item.inventory_component_id,
-                            from_status_id=7, to_status_id=1,
-                            source="BORROW", borrow_id=tx.id, user_id=current_user.id,
-                        )
-
-            # Hapus borrow_detail_items & borrow_details lama
-            for d in list(tx.borrow_details or []):
-                for bdi in list(d.borrow_detail_items or []):
-                    db.delete(bdi)
-                db.delete(d)
-            db.flush()
-
-            # Buat borrow_details baru + borrow_detail_items
-            for detail in new_details:
-                qty = len(detail.inventory_item_ids)
-                bd = BorrowDetail(
-                    borrow_id=tx.id,
-                    inventory_component_id=detail.inventory_component_id,
-                    quantity=qty,
-                )
-                db.add(bd)
-                db.flush()
-                for item_id in detail.inventory_item_ids:
-                    db.add(BorrowDetailItem(borrow_detail_id=bd.id, inventory_item_id=item_id))
-                    item = item_map.get(item_id)
-                    if item and item.status_id == 1:  # Available → Ditahan
-                        item.status_id = 7
+            self._replace_details(db, tx, data.details, current_user)
 
         db.commit()
         db.refresh(tx)
 
-        self.log_svc.log(db, user_id=current_user.id,
-                         activity=f"{current_user.full_name} memperbarui peminjaman #{transaction_id}",
-                         reference_table="borrow_transactions", reference_id=tx.id,
-                         reference_path=f"/borrow/transactions/{tx.id}")
+        self._log(db, tx.id, current_user.id,
+                  f"{current_user.full_name} memperbarui peminjaman #{transaction_id}")
 
-        return self._to_detail(self.repo.get_with_details(db, tx.id), db)
+        return self._reload_detail(db, tx.id)
 
     # ── Bulk Delete ──
 
+    def _detach_history(self, db: Session, attribute: str, ids: list[int], label: str) -> None:
+        """Putuskan referensi riwayat ke transaksi yang akan dihapus agar riwayat tetap ada."""
+        column = getattr(ItemStatusHistory, attribute)
+        for history in db.query(ItemStatusHistory).filter(column.in_(ids)).all():
+            note = f"{label} #{getattr(history, attribute)} telah dihapus"
+            history.notes = f"{history.notes} | {note}" if history.notes else note
+            setattr(history, attribute, None)
+        db.flush()
+
     def bulk_delete_transactions(self, db: Session, ids: list[int], current_user: User) -> dict:
         """Hapus transaksi secara massal. Hanya transaksi status Pending yang bisa dihapus."""
-        txs = self.repo.get_by_ids(db, ids)
+        txs = self.repo.get_by_ids(db, ids, lock=True)
 
         if not txs:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
+            raise HTTPException(status_code=404, detail=NOT_FOUND)
 
-        # Pisahkan ID yang boleh dihapus vs yang diblokir
-        deletable_ids = []
-        blocked_ids = []
-        for tx in txs:
-            if tx.status == "Pending":
-                deletable_ids.append(tx.id)
-            else:
-                blocked_ids.append(tx.id)
-
+        blocked_ids = [tx.id for tx in txs if tx.status != BorrowStatus.PENDING]
         if blocked_ids:
             raise HTTPException(
                 status_code=409,
@@ -677,55 +611,20 @@ class BorrowService:
                     "blocked_ids": blocked_ids,
                 },
             )
-
-        if not deletable_ids:
-            raise HTTPException(status_code=400, detail="Tidak ada transaksi yang bisa dihapus")
+        deletable_ids = [tx.id for tx in txs]
 
         # Kembalikan item dari Ditahan → Available untuk transaksi Menunggu
-        from app.services.inventory_service import InventoryService
-        inv_svc = InventoryService()
-        txs_to_delete = [tx for tx in txs if tx.id in deletable_ids]
-        for tx in txs_to_delete:
-            if tx.status == "Pending":
-                for detail in tx.borrow_details:
-                    for bdi in detail.borrow_detail_items:
-                        item = bdi.inventory_item
-                        if item and item.status_id == 7:  # Ditahan → Available
-                            item.status_id = 1
-                            inv_svc._write_history(db,
-                                item_id=item.id, component_id=item.inventory_component_id,
-                                from_status_id=7, to_status_id=1,
-                                source="BORROW", borrow_id=tx.id, user_id=current_user.id,
-                            )
+        for tx in txs:
+            self._release_held_items(db, tx, current_user.id)
         db.flush()
 
-        # Update item_status_history: set borrow_transaction_id ke NULL agar riwayat tetap ada
-        from app.models.item_status_history import ItemStatusHistory
-        for h in db.query(ItemStatusHistory).filter(
-            ItemStatusHistory.borrow_transaction_id.in_(deletable_ids)
-        ).all():
-            if not h.notes:
-                h.notes = f"Transaksi peminjaman #{h.borrow_transaction_id} telah dihapus"
-            else:
-                h.notes = f"{h.notes} | Transaksi peminjaman #{h.borrow_transaction_id} telah dihapus"
-            h.borrow_transaction_id = None
-        db.flush()
-
-        # Update item_status_history: set return_id ke NULL untuk return yang terkait
-        from app.models.return_ import Return as ReturnModel
+        # Riwayat status tetap disimpan, hanya referensinya yang diputus
+        self._detach_history(db, "borrow_transaction_id", deletable_ids, "Transaksi peminjaman")
         linked_return_ids = [
-            r[0] for r in db.query(ReturnModel.id).filter(ReturnModel.borrow_id.in_(deletable_ids)).all()
+            r[0] for r in db.query(Return.id).filter(Return.borrow_id.in_(deletable_ids)).all()
         ]
         if linked_return_ids:
-            for h in db.query(ItemStatusHistory).filter(
-                ItemStatusHistory.return_id.in_(linked_return_ids)
-            ).all():
-                if not h.notes:
-                    h.notes = f"Pengembalian #{h.return_id} telah dihapus"
-                else:
-                    h.notes = f"{h.notes} | Pengembalian #{h.return_id} telah dihapus"
-                h.return_id = None
-            db.flush()
+            self._detach_history(db, "return_id", linked_return_ids, "Pengembalian")
 
         # Hapus terkait: return_detail_items → return_details → returns → borrow_detail_items → borrow_details → activity_logs → transaksi
         self.repo.delete_return_detail_items_by_transaction_ids(db, deletable_ids)
@@ -748,52 +647,41 @@ class BorrowService:
 
     # ── Signed Document ──
 
-    def upload_signed_document(self, db: Session, transaction_id: int, document_path: str, current_user: User) -> BorrowTransactionResponse:
-        """Upload dokumen yang sudah ditandatangani. Hanya untuk transaksi status Pending."""
-        tx = self.repo.get(db, transaction_id)
-        if not tx:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
+    def _set_signed_document(self, db: Session, transaction_id: int, document_path: str) -> BorrowTransaction:
+        """Simpan path dokumen tertandatangan. Hanya untuk transaksi status Pending."""
+        tx = self._require(lock_row(db, BorrowTransaction, transaction_id))
 
-        if tx.status != "Pending":
+        if tx.status != BorrowStatus.PENDING:
             raise HTTPException(status_code=400, detail=f"Upload dokumen hanya bisa dilakukan saat status Menunggu. Status saat ini: {status_label(tx.status)}.")
 
+        previous_path = tx.signed_document
         tx.signed_document = document_path
         db.commit()
+        delete_upload(previous_path)
         db.refresh(tx)
+        return tx
+
+    def upload_signed_document(self, db: Session, transaction_id: int, document_path: str, current_user: User) -> BorrowTransactionResponse:
+        """Upload dokumen yang sudah ditandatangani. Hanya untuk transaksi status Pending."""
+        tx = self._set_signed_document(db, transaction_id, document_path)
 
         user_name = current_user.full_name
         user_id_val = current_user.id
         logger.info("Dokumen peminjaman %s diupload oleh %s", tx.transaction_number or transaction_id, user_name)
-        self.log_svc.log(db, user_id=user_id_val,
-                         activity=f"{user_name} mengupload dokumen tertandatangan untuk peminjaman #{transaction_id}",
-                         reference_table="borrow_transactions", reference_id=tx.id,
-                         reference_path=f"/borrow/transactions/{tx.id}")
+        self._log(db, tx.id, user_id_val,
+                  f"{user_name} mengupload dokumen tertandatangan untuk peminjaman #{transaction_id}")
 
-        return self._to_detail(self.repo.get_with_details(db, tx.id), db)
+        return self._reload_detail(db, tx.id)
 
     def upload_signed_document_public(self, db: Session, transaction_id: int, document_path: str) -> BorrowTransactionResponse:
         """Upload dokumen tanda tangan — publik (tanpa login)."""
-        tx = self.repo.get(db, transaction_id)
-        if not tx:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
+        tx = self._set_signed_document(db, transaction_id, document_path)
 
-        if tx.status != "Pending":
-            raise HTTPException(status_code=400, detail=f"Upload dokumen hanya bisa dilakukan saat status Menunggu. Status saat ini: {status_label(tx.status)}.")
+        self._log(db, tx.id, None,
+                  f"Upload dokumen tertandatangan untuk peminjaman #{transaction_id} (public)")
 
-        tx.signed_document = document_path
-        db.commit()
-        db.refresh(tx)
-
-        self.log_svc.log(db, user_id=None,
-                         activity=f"Upload dokumen tertandatangan untuk peminjaman #{transaction_id} (public)",
-                         reference_table="borrow_transactions", reference_id=tx.id,
-                         reference_path=f"/borrow/transactions/{tx.id}")
-
-        return self._to_detail(self.repo.get_with_details(db, tx.id), db)
+        return self._reload_detail(db, tx.id)
 
     def get_signed_document_path(self, db: Session, transaction_id: int) -> str | None:
         """Ambil path dokumen tertandatangan."""
-        tx = self.repo.get(db, transaction_id)
-        if not tx:
-            raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
-        return tx.signed_document
+        return self._require(self.repo.get(db, transaction_id)).signed_document

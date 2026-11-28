@@ -10,3 +10,16 @@ import { twMerge } from "tailwind-merge";
 export function cn(...inputs) {
   return twMerge(clsx(inputs));
 }
+
+/**
+ * Pesan kesalahan dari server (field `detail`), atau `fallback` jika tidak ada.
+ * @param {object} err - Error dari axios
+ * @param {string} fallback - Pesan bila server tidak menjelaskan
+ * @returns {string}
+ */
+export function getErrorMessage(err, fallback) {
+  const data = err?.response?.data;
+  const detail = data?.detail;
+  if (typeof detail === "string" && detail) return detail;
+  return detail?.message || data?.message || fallback;
+}

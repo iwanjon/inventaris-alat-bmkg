@@ -5,9 +5,12 @@ import { returnsApi } from "@/api/returns";
 import { useAuth } from "@/contexts/AuthContext";
 import PageHeader from "@/components/ui/PageHeader";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { formatDate } from "@/lib/formatters";
+import { snLabel, formatDate } from "@/lib/formatters";
 import { ArrowLeft, Clock, Calendar, User, FileDown, FileUp, Check, X, Loader2 } from "lucide-react";
 import { STATUS_LABELS } from "@/lib/constants";
+import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/utils";
+import Incremental from "@/components/ui/Incremental";
 
 export default function ReturnDetailPage() {
   const { id } = useParams();
@@ -61,6 +64,7 @@ export default function ReturnDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["returns"] });
       setVerifyOpen(false);
     },
+    onError: (err) => toast.error(getErrorMessage(err, "Gagal memverifikasi pengembalian")),
   });
 
   // Reject
@@ -71,6 +75,7 @@ export default function ReturnDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["returns"] });
       setRejectOpen(false);
     },
+    onError: (err) => toast.error(getErrorMessage(err, "Gagal menolak pengembalian")),
   });
 
   const conditionColors = { Good: "bg-emerald-100 text-emerald-800", Damaged: "bg-red-100 text-red-800" };
@@ -249,30 +254,37 @@ export default function ReturnDetailPage() {
                     {d.component?.item_name || "-"} · <span className="text-xs text-gray-500">{d.quantity} barang</span>
                   </p>
                 </div>
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-100 text-left">
-                      <th className="px-4 py-2 font-semibold text-gray-600">Nomor Seri</th>
-                      <th className="px-4 py-2 font-semibold text-gray-600">Kondisi</th>
-                      <th className="px-4 py-2 font-semibold text-gray-600">Status Setelah</th>
-                      <th className="px-4 py-2 font-semibold text-gray-600">Catatan</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {d.items.map((it) => (
-                      <tr key={it.id}>
-                        <td className="px-4 py-2">
-                          <span className="font-mono text-xs font-medium text-slate-800">{it.serial_number || `#${it.inventory_item_id}`}</span>
-                        </td>
-                        <td className="px-4 py-2">
-                          <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${conditionColors[it.condition] || "bg-gray-100 text-gray-600"}`}>{STATUS_LABELS[it.condition] || it.condition}</span>
-                        </td>
-                        <td className="px-4 py-2 text-xs text-gray-600">{STATUS_LABELS[it.status_after] || it.status_after || "-"}</td>
-                        <td className="px-4 py-2 text-xs text-gray-600">{it.notes || "-"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <Incremental items={d.items}>
+                  {(visible, more) => (
+                    <>
+                      <table className="w-full text-sm">
+                        <thead>
+                          <tr className="border-b border-gray-100 text-left">
+                            <th className="px-4 py-2 font-semibold text-gray-600">Nomor Seri</th>
+                            <th className="px-4 py-2 font-semibold text-gray-600">Kondisi</th>
+                            <th className="px-4 py-2 font-semibold text-gray-600">Status Setelah</th>
+                            <th className="px-4 py-2 font-semibold text-gray-600">Catatan</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100">
+                          {visible.map((it) => (
+                            <tr key={it.id}>
+                              <td className="px-4 py-2">
+                                <span className="font-mono text-xs font-medium text-slate-800">{snLabel(it.serial_number, it.inventory_item_id)}</span>
+                              </td>
+                              <td className="px-4 py-2">
+                                <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${conditionColors[it.condition] || "bg-gray-100 text-gray-600"}`}>{STATUS_LABELS[it.condition] || it.condition}</span>
+                              </td>
+                              <td className="px-4 py-2 text-xs text-gray-600">{STATUS_LABELS[it.status_after] || it.status_after || "-"}</td>
+                              <td className="px-4 py-2 text-xs text-gray-600">{it.notes || "-"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {more}
+                    </>
+                  )}
+                </Incremental>
               </div>
             ))}
           </div>

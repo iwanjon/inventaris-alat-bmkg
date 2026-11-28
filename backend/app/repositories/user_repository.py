@@ -12,8 +12,8 @@ class UserRepository(BaseRepository[User]):
     def get_by_username(self, db: Session, username: str) -> User | None:
         return db.query(User).filter(User.username == username).first()
 
-    def get_active_users(self, db: Session, *, skip: int = 0, limit: int = 100) -> list[User]:
-        return db.query(User).filter(User.is_active == True).offset(skip).limit(limit).all()
+    def get_by_active(self, db: Session, is_active: bool, *, skip: int = 0, limit: int = 100) -> list[User]:
+        return db.query(User).filter(User.is_active == is_active).offset(skip).limit(limit).all()
 
-    def count_active_users(self, db: Session) -> int:
-        return db.query(User).filter(User.is_active == True).count()
+    def count_by_active(self, db: Session, is_active: bool) -> int:
+        return db.query(User).filter(User.is_active == is_active).count()

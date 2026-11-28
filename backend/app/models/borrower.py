@@ -19,7 +19,7 @@ class Borrower(Base):
     position = Column(String(100), nullable=True, comment="Jabatan peminjam")
     deleted_at = Column(DateTime, nullable=True, comment="Timestamp saat peminjam dihapus (soft delete)")
 
-    borrow_transactions = relationship("BorrowTransaction", back_populates="borrower", lazy="selectin")
+    borrow_transactions = relationship("BorrowTransaction", back_populates="borrower", lazy="select")
 
     def __repr__(self):
         return f"<Borrower(id={self.id}, name='{self.borrower_name}', type='{self.borrower_type}')>"

@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.api.v1.responses import success
 from app.core.database import get_db
 from app.models.inventory_status import InventoryStatus
 
@@ -14,8 +15,7 @@ def list_statuses(
 ):
     """Daftar semua status komponen inventaris — untuk dropdown/filter."""
     statuses = db.query(InventoryStatus).all()
-    return {
-        "status": "success",
-        "message": "Daftar status berhasil diambil",
-        "data": [{"id": s.id, "status_name": s.status_name} for s in statuses],
-    }
+    return success(
+        "Daftar status berhasil diambil",
+        [{"id": s.id, "status_name": s.status_name} for s in statuses],
+    )

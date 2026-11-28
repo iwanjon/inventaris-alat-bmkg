@@ -8,8 +8,12 @@ import { Loader2, CheckSquare, Square } from "lucide-react";
 import { useMutation, useQueryClient, useQuery } from "@tanstack/react-query";
 import { maintenanceApi } from "@/api/maintenance";
 import { inventoryApi } from "@/api/inventory";
-import { officersApi } from "@/api/officers";
 import { STATUS_LABELS } from "@/lib/constants";
+import { todayLocal } from "@/lib/formatters";
+import { getErrorMessage } from "@/lib/utils";
+import SearchSelect from "@/components/ui/SearchSelect";
+import Incremental from "@/components/ui/Incremental";
+import { officerSource, unitSource } from "@/lib/selectSources";
 
 const schema = z
   .object({
@@ -41,26 +45,14 @@ export default function MaintenanceForm({ open, onClose, editData, onSuccess }) 
   const [selectedItemIds, setSelectedItemIds] = useState([]);
   const [validationError, setValidationError] = useState("");
 
-  const { register, handleSubmit, reset, watch, formState: { errors } } = useForm({
+  const { register, handleSubmit, reset, watch, setValue, formState: { errors } } = useForm({
     resolver: zodResolver(schema),
-    defaultValues: { inventory_component_id: "", officer_id: "", start_date: new Date().toISOString().split("T")[0], description: "", status: "In Progress", end_date: "" },
+    defaultValues: { inventory_component_id: "", officer_id: "", start_date: todayLocal(), description: "", status: "In Progress", end_date: "" },
   });
 
   const compId = watch("inventory_component_id");
   const statusValue = watch("status");
-
-  const { data: compsRes } = useQuery({
-    queryKey: ["components", "all"], queryFn: () => inventoryApi.getComponents({ size: 100 }), enabled: open, staleTime: 5 * 60_000,
-  });
-  const components = compsRes?.data?.data || [];
-
-  const { data: officersRes } = useQuery({
-    queryKey: ["officers", "active"],
-    queryFn: () => officersApi.getOfficers({ size: 100, is_active: true }),
-    enabled: open,
-    staleTime: 5 * 60_000,
-  });
-  const officers = officersRes?.data?.data || [];
+  const officerValue = watch("officer_id");
 
   // Fetch items when component is selected
   const { data: itemsRes } = useQuery({
@@ -92,7 +84,7 @@ export default function MaintenanceForm({ open, onClose, editData, onSuccess }) 
       setSelectedCompId(null);
       setSelectedItemIds([]);
       setValidationError("");
-      reset({ inventory_component_id: "", officer_id: "", start_date: new Date().toISOString().split("T")[0], description: "", status: "In Progress", end_date: "" });
+      reset({ inventory_component_id: "", officer_id: "", start_date: todayLocal(), description: "", status: "In Progress", end_date: "" });
     }
   }, [editData, reset, open]);
 
@@ -148,27 +140,23 @@ export default function MaintenanceForm({ open, onClose, editData, onSuccess }) 
         {/* Pilih Unit */}
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700">Unit <span className="text-red-500">*</span></label>
-          <select className={`w-full rounded-md border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 ${errors.inventory_component_id ? "border-red-400" : "border-gray-300"}`}
-            {...register("inventory_component_id")} onChange={(e) => {
-              register("inventory_component_id").onChange(e);
-              setSelectedCompId(e.target.value ? Number(e.target.value) : null);
+          <SearchSelect source={unitSource} value={compId} placeholder="Pilih komponen..."
+            invalid={!!errors.inventory_component_id}
+            onChange={(value) => {
+              setValue("inventory_component_id", value, { shouldValidate: !!errors.inventory_component_id });
+              setSelectedCompId(value ? Number(value) : null);
               setSelectedItemIds([]);
               setValidationError("");
-            }}>
-            <option value="">Pilih komponen...</option>
-            {components.map((c) => <option key={c.id} value={c.id}>{c.item_name} ({c.brand || "-"})</option>)}
-          </select>
+            }} />
           {errors.inventory_component_id && <p className="mt-1 text-xs text-red-500">{errors.inventory_component_id.message}</p>}
         </div>
 
         {/* Pilih Petugas */}
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700">Petugas <span className="text-red-500">*</span></label>
-          <select className={`w-full rounded-md border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 ${errors.officer_id ? "border-red-400" : "border-gray-300"}`}
-            {...register("officer_id")}>
-            <option value="">Pilih petugas...</option>
-            {officers.map((o) => <option key={o.id} value={o.id}>{o.officer_name}{o.position ? ` (${o.position})` : ""}</option>)}
-          </select>
+          <SearchSelect source={officerSource} value={officerValue} placeholder="Pilih petugas..."
+            invalid={!!errors.officer_id}
+            onChange={(value) => setValue("officer_id", value, { shouldValidate: !!errors.officer_id })} />
           {errors.officer_id && <p className="mt-1 text-xs text-red-500">{errors.officer_id.message}</p>}
         </div>
 
@@ -186,26 +174,33 @@ export default function MaintenanceForm({ open, onClose, editData, onSuccess }) 
               )}
             </div>
             <div className="max-h-40 space-y-1 overflow-y-auto">
-              {items.map((it, i) => {
-                const isSelectable = ALLOWED_STATUSES.includes(it.status);
-                const isChecked = selectedItemIds.includes(it.id);
-                return (
-                  <div
-                    key={it.id}
-                    className={`flex cursor-pointer items-center rounded px-2 py-1.5 text-xs transition ${isSelectable ? "hover:bg-slate-100" : "cursor-not-allowed opacity-50"}`}
-                    onClick={() => isSelectable && toggleItem(it.id)}
-                  >
-                    {isSelectable ? (
-                      isChecked ? <CheckSquare className="mr-2 h-4 w-4 flex-shrink-0 text-blue-600" /> : <Square className="mr-2 h-4 w-4 flex-shrink-0 text-gray-400" />
-                    ) : (
-                      <Square className="mr-2 h-4 w-4 flex-shrink-0 text-gray-200" />
-                    )}
-                    <span className="w-6 text-gray-400">#{i + 1}</span>
-                    <span className="flex-1 font-mono text-gray-700">{it.serial_number || "(tanpa SN)"}</span>
-                    <StatusBadge type="status" value={it.status} />
-                  </div>
-                );
-              })}
+              <Incremental items={items}>
+                {(visible, more) => (
+                  <>
+                    {visible.map((it, i) => {
+                      const isSelectable = ALLOWED_STATUSES.includes(it.status);
+                      const isChecked = selectedItemIds.includes(it.id);
+                      return (
+                        <div
+                          key={it.id}
+                          className={`flex cursor-pointer items-center rounded px-2 py-1.5 text-xs transition ${isSelectable ? "hover:bg-slate-100" : "cursor-not-allowed opacity-50"}`}
+                          onClick={() => isSelectable && toggleItem(it.id)}
+                        >
+                          {isSelectable ? (
+                            isChecked ? <CheckSquare className="mr-2 h-4 w-4 flex-shrink-0 text-blue-600" /> : <Square className="mr-2 h-4 w-4 flex-shrink-0 text-gray-400" />
+                          ) : (
+                            <Square className="mr-2 h-4 w-4 flex-shrink-0 text-gray-200" />
+                          )}
+                          <span className="w-6 text-gray-400">#{i + 1}</span>
+                          <span className="flex-1 font-mono text-gray-700">{it.serial_number || "(tanpa SN)"}</span>
+                          <StatusBadge type="status" value={it.status} />
+                        </div>
+                      );
+                    })}
+                    {more}
+                  </>
+                )}
+              </Incremental>
             </div>
             {selectableItems.length === 0 && (
               <p className="text-xs text-gray-400 py-2 text-center">Tidak ada barang yang bisa dipelihara. Semua barang sedang dipinjam atau dalam pemeliharaan lain.</p>
@@ -226,7 +221,8 @@ export default function MaintenanceForm({ open, onClose, editData, onSuccess }) 
           <div>
             <label className="mb-1 block text-sm font-medium text-gray-700">Status</label>
             <select className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400" {...register("status")}>
-              <option value="In Progress">Dalam Proses</option><option value="Completed">Selesai</option><option value="Cancelled">Dibatalkan</option>
+              <option value="In Progress">Dalam Proses</option><option value="Completed">Selesai</option>
+              {isEdit && <option value="Cancelled">Dibatalkan</option>}
             </select>
           </div>
         </div>
@@ -242,7 +238,7 @@ export default function MaintenanceForm({ open, onClose, editData, onSuccess }) 
           <textarea rows={3} placeholder="Deskripsikan pemeliharaan..." className={`w-full rounded-md border px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 ${errors.description ? "border-red-400" : "border-gray-300"}`} {...register("description")} />
           {errors.description && <p className="mt-1 text-xs text-red-500">{errors.description.message}</p>}
         </div>
-        {(validationError || mutation.isError) && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{validationError || mutation.error?.response?.data?.message || "Gagal menyimpan"}</div>}
+        {(validationError || mutation.isError) && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{validationError || getErrorMessage(mutation.error, "Gagal menyimpan")}</div>}
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Batal</button>
           <button type="submit" disabled={mutation.isPending}

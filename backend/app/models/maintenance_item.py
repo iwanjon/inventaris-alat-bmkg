@@ -13,9 +13,9 @@ class MaintenanceItem(Base):
     inventory_item_id = Column(BigInteger, ForeignKey("inventory_items.id", ondelete="CASCADE"), nullable=False)
     previous_status_id = Column(BigInteger, ForeignKey("inventory_status.id", ondelete="SET NULL"), nullable=True)
 
-    maintenance = relationship("Maintenance", back_populates="maintenance_items", lazy="selectin")
-    inventory_item = relationship("InventoryItem", back_populates="maintenance_items", lazy="selectin")
-    previous_status = relationship("InventoryStatus", lazy="selectin")
+    maintenance = relationship("Maintenance", back_populates="maintenance_items", lazy="select")
+    inventory_item = relationship("InventoryItem", back_populates="maintenance_items", lazy="select")
+    previous_status = relationship("InventoryStatus", lazy="select")
 
     def __repr__(self):
         return f"<MaintenanceItem(id={self.id}, maint={self.maintenance_id}, item={self.inventory_item_id})>"

@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { usersApi } from "@/api/users";
 import { useEffect } from "react";
+import { getErrorMessage } from "@/lib/utils";
 
 const userSchema = z.object({
   username: z.string().min(3, "Minimal 3 karakter").max(50),
@@ -110,7 +111,7 @@ export default function UserForm({ open, onClose, editData, onSuccess }) {
             <label htmlFor="is_active" className="text-sm text-gray-700">Akun Aktif</label>
           </div>
         )}
-        {mutation.isError && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{mutation.error?.response?.data?.message || "Gagal menyimpan"}</div>}
+        {mutation.isError && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{getErrorMessage(mutation.error, "Gagal menyimpan")}</div>}
         <div className="flex justify-end gap-3 pt-2">
           <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Batal</button>
           <button type="submit" disabled={mutation.isPending} className="flex items-center gap-1 rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60">

@@ -11,6 +11,70 @@ from sqlalchemy.orm import Session
 from app.models.transaction_snapshot import TransactionSnapshot
 
 
+def snapshot_officer_name(snapshot_data: dict | None, record, default: str | None = None) -> str | None:
+    """Nama petugas dari snapshot; jika snapshot tidak menyimpannya, dari `record.officer`.
+
+    Relasi `record.officer` hanya diakses bila dibutuhkan agar tidak memicu query tambahan.
+    """
+    officer_data = snapshot_data.get("officer") if snapshot_data else None
+    if officer_data:
+        return officer_data.get("officer_name") or officer_data.get("name")
+    return record.officer.officer_name if record.officer else default
+
+
+def _officer_data(officer) -> dict | None:
+    if not officer:
+        return None
+    return {
+        "id": officer.id,
+        "officer_name": officer.officer_name,
+        "nip": officer.nip,
+        "position": officer.position,
+        "institution": officer.institution,
+    }
+
+
+def _borrower_data(borrower) -> dict | None:
+    if not borrower:
+        return None
+    borrower_type = None
+    if borrower.borrower_type:
+        borrower_type = (
+            borrower.borrower_type.value
+            if hasattr(borrower.borrower_type, "value")
+            else str(borrower.borrower_type)
+        )
+    return {
+        "id": borrower.id,
+        "borrower_name": borrower.borrower_name,
+        "borrower_type": borrower_type,
+        "institution": borrower.institution,
+        "nip": borrower.nip,
+        "email": borrower.email,
+        "phone": borrower.phone,
+        "position": borrower.position,
+    }
+
+
+def _component_data(comp) -> dict:
+    """Field dasar unit; pemanggil boleh menambahkan field lain."""
+    return {
+        "id": comp.id,
+        "item_name": comp.item_name,
+        "brand": comp.brand,
+        "model": comp.model,
+        "serial_number": comp.serial_number,
+    }
+
+
+def _status_name(comp) -> str:
+    return comp.status.status_name if comp.status else ""
+
+
+def _isoformat(value) -> str | None:
+    return value.isoformat() if value else None
+
+
 class TransactionSnapshotService:
     def _save(self, db: Session, *, transaction_type: str, transaction_id: int,
               snapshot_data: dict, archived_by: int | None) -> None:
@@ -38,8 +102,6 @@ class TransactionSnapshotService:
 
     # ── Peminjaman ──
 
-    # ── Peminjaman ──
-
     def create_borrow_snapshot(self, db: Session, tx, archived_by: int | None = None) -> None:
         """Snapshot transaksi peminjaman saat selesai/dibatalkan."""
         details_list = []
@@ -55,13 +117,9 @@ class TransactionSnapshotService:
             details_list.append({
                 "id": d.id,
                 "component": {
-                    "id": comp.id if comp else None,
-                    "item_name": comp.item_name if comp else "",
-                    "brand": comp.brand if comp else "",
-                    "model": comp.model if comp else "",
-                    "serial_number": comp.serial_number if comp else None,
-                    "total_quantity": comp.total_quantity if comp else 0,
-                    "status": comp.status.status_name if comp and comp.status else "",
+                    **_component_data(comp),
+                    "total_quantity": comp.total_quantity,
+                    "status": _status_name(comp),
                 } if comp else None,
                 "quantity": d.quantity,
                 "selected_items": selected_items,
@@ -70,33 +128,14 @@ class TransactionSnapshotService:
         borrower = tx.borrower
         officer = tx.officer
 
-        b_type = None
-        if borrower and borrower.borrower_type:
-            b_type = borrower.borrower_type.value if hasattr(borrower.borrower_type, "value") else str(borrower.borrower_type)
-
         snapshot = {
             "transaction_number": tx.transaction_number,
             "status": tx.status,
-            "borrower": {
-                "id": borrower.id if borrower else None,
-                "borrower_name": borrower.borrower_name if borrower else "",
-                "borrower_type": b_type,
-                "institution": borrower.institution if borrower else "",
-                "nip": borrower.nip if borrower else "",
-                "email": borrower.email if borrower else "",
-                "phone": borrower.phone if borrower else "",
-                "position": borrower.position if borrower else "",
-            } if borrower else None,
-            "officer": {
-                "id": officer.id if officer else None,
-                "officer_name": officer.officer_name if officer else "",
-                "nip": officer.nip if officer else "",
-                "position": officer.position if officer else "",
-                "institution": officer.institution if officer else "",
-            } if officer else None,
+            "borrower": _borrower_data(borrower),
+            "officer": _officer_data(officer),
             "issued_by": tx.issued_by,
-            "borrow_date": tx.borrow_date.isoformat() if tx.borrow_date else None,
-            "expected_return_date": tx.expected_return_date.isoformat() if tx.expected_return_date else None,
+            "borrow_date": _isoformat(tx.borrow_date),
+            "expected_return_date": _isoformat(tx.expected_return_date),
             "item_description": tx.item_description,
             "purpose": tx.purpose,
             "photo": tx.photo,
@@ -129,13 +168,7 @@ class TransactionSnapshotService:
                 })
             details_list.append({
                 "id": d.id,
-                "component": {
-                    "id": comp.id if comp else None,
-                    "item_name": comp.item_name if comp else "",
-                    "brand": comp.brand if comp else "",
-                    "model": comp.model if comp else "",
-                    "serial_number": comp.serial_number if comp else None,
-                } if comp else None,
+                "component": _component_data(comp) if comp else None,
                 "quantity": d.quantity,
                 "items": items,
             })
@@ -147,14 +180,8 @@ class TransactionSnapshotService:
             "status": ret.status,
             "borrow_transaction_number": tx.transaction_number if tx else None,
             "borrower_name": borrower.borrower_name if borrower else "",
-            "officer": {
-                "id": officer.id if officer else None,
-                "officer_name": officer.officer_name if officer else "",
-                "nip": officer.nip if officer else "",
-                "position": officer.position if officer else "",
-                "institution": officer.institution if officer else "",
-            } if officer else None,
-            "return_date": ret.return_date.isoformat() if ret.return_date else None,
+            "officer": _officer_data(officer),
+            "return_date": _isoformat(ret.return_date),
             "late_reason": ret.late_reason,
             "photo": ret.photo,
             "signed_document": ret.signed_document,
@@ -184,18 +211,12 @@ class TransactionSnapshotService:
 
         snapshot = {
             "upt_receiver": h.upt_receiver,
-            "upt_id": getattr(h, "upt_id", None),
-            "recipient_name": getattr(h, "recipient_name", None),
-            "recipient_nip": getattr(h, "recipient_nip", None),
+            "upt_id": h.upt_id,
+            "recipient_name": h.recipient_name,
+            "recipient_nip": h.recipient_nip,
             "status": h.status,
-            "officer": {
-                "id": officer.id if officer else None,
-                "officer_name": officer.officer_name if officer else "",
-                "nip": officer.nip if officer else "",
-                "position": officer.position if officer else "",
-                "institution": officer.institution if officer else "",
-            } if officer else None,
-            "handover_date": h.handover_date.isoformat() if h.handover_date else None,
+            "officer": _officer_data(officer),
+            "handover_date": _isoformat(h.handover_date),
             "notes": h.notes,
             "photo": h.photo,
             "signed_document": h.signed_document,
@@ -223,29 +244,15 @@ class TransactionSnapshotService:
 
         snapshot = {
             "status": m.status,
-            "component": {
-                "id": comp.id if comp else None,
-                "item_name": comp.item_name if comp else "",
-                "brand": comp.brand if comp else "",
-                "model": comp.model if comp else "",
-                "serial_number": comp.serial_number if comp else None,
-                "status": comp.status.status_name if comp and comp.status else "",
-            } if comp else None,
-            "officer": {
-                "id": officer.id if officer else None,
-                "officer_name": officer.officer_name if officer else "",
-                "nip": officer.nip if officer else "",
-                "position": officer.position if officer else "",
-                "institution": officer.institution if officer else "",
-            } if officer else None,
-            "start_date": m.start_date.isoformat() if m.start_date else None,
-            "end_date": m.end_date.isoformat() if m.end_date else None,
+            "component": {**_component_data(comp), "status": _status_name(comp)} if comp else None,
+            "officer": _officer_data(officer),
+            "start_date": _isoformat(m.start_date),
+            "end_date": _isoformat(m.end_date),
             "description": m.description,
             "items": items,
         }
         self._save(db, transaction_type="maintenance", transaction_id=m.id,
                    snapshot_data=snapshot, archived_by=archived_by)
-
 
     # ── Read ──
 
@@ -267,5 +274,17 @@ class TransactionSnapshotService:
             "transaction_type": snap.transaction_type,
             "transaction_id": snap.transaction_id,
             "snapshot_data": snap.snapshot_data,
-            "completed_at": snap.completed_at.isoformat() if snap.completed_at else None,
+            "completed_at": _isoformat(snap.completed_at),
         }
+
+    def get_snapshot_map(self, db: Session, transaction_type: str, transaction_ids: list[int]) -> dict[int, dict]:
+        """Snapshot untuk banyak transaksi dalam satu query: {transaction_id: snapshot_data}."""
+        snapshots = (
+            db.query(TransactionSnapshot)
+            .filter(
+                TransactionSnapshot.transaction_type == transaction_type,
+                TransactionSnapshot.transaction_id.in_(transaction_ids),
+            )
+            .all()
+        )
+        return {s.transaction_id: s.snapshot_data for s in snapshots if s.snapshot_data}

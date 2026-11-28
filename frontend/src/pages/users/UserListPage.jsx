@@ -7,6 +7,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import UserForm from "./UserForm";
 import { formatDate } from "@/lib/formatters";
 import { Plus, Pencil, Trash2 } from "lucide-react";
+import { getErrorMessage } from "@/lib/utils";
 
 export default function UserListPage() {
   const queryClient = useQueryClient();
@@ -29,7 +30,7 @@ export default function UserListPage() {
     mutationFn: (id) => usersApi.deleteUser(id),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["users"] }); setDeleteTarget(null); },
     onError: (err) => {
-      alert(err.response?.data?.message || "Gagal menghapus pengguna. Mungkin pengguna masih punya data terkait.");
+      alert(getErrorMessage(err, "Gagal menghapus pengguna. Mungkin pengguna masih punya data terkait."));
       setDeleteTarget(null);
     },
   });

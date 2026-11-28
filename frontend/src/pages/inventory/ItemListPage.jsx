@@ -11,6 +11,10 @@ import ItemStatusTimeline from "@/components/ItemStatusTimeline";
 import { STATUS_LABELS } from "@/lib/constants";
 import { RefreshCw, Trash2, Clock } from "lucide-react";
 import { toast } from "sonner";
+import { fetchAllPages } from "@/lib/fetchAll";
+import ExportButton from "@/components/ui/ExportButton";
+import { snLabel, todayLocal } from "@/lib/formatters";
+import { unitNameSource } from "@/lib/selectSources";
 
 // Status ID mapping
 const STATUS_IDS = { Available: 1, Broken: 4 };
@@ -52,17 +56,9 @@ export default function ItemListPage() {
     staleTime: 5 * 60_000,
   });
 
-  // Fetch components untuk dropdown filter unit
-  const { data: compsRes } = useQuery({
-    queryKey: ["components-all"],
-    queryFn: () => inventoryApi.getComponents({ size: 200 }),
-    staleTime: 5 * 60_000,
-  });
-
   const items = data?.data?.data || [];
   const meta = data?.data?.meta;
   const statuses = statusesRes?.data?.data || [];
-  const components = compsRes?.data?.data || [];
 
   // Delete mutation
   const deleteMutation = useMutation({
@@ -101,7 +97,7 @@ export default function ItemListPage() {
 
   function handleShowHistory(item) {
     setHistoryItem({ item, data: null, loading: true });
-    inventoryApi.getItemHistory(item.id).then((res) => {
+    fetchAllPages((params) => inventoryApi.getItemHistory(item.id, params)).then((res) => {
       setHistoryItem((prev) => prev && { ...prev, data: res.data?.data || [], loading: false });
     }).catch(() => {
       setHistoryItem((prev) => prev && { ...prev, data: [], loading: false, error: true });
@@ -114,7 +110,7 @@ export default function ItemListPage() {
       header: "Nomor Seri",
       render: (row) => (
         <span className={`font-mono text-xs ${row.serial_number ? "text-slate-700" : "text-gray-400 italic"}`}>
-          {row.serial_number || "Belum diisi"}
+          {row.serial_number || (row.has_serial_number === false ? "Tanpa SN" : "Belum diisi")}
         </span>
       ),
     },
@@ -194,8 +190,36 @@ export default function ItemListPage() {
       key: "component",
       value: filterComponent,
       onChange: (v) => { setFilterComponent(v || null); setPage(1); },
-      options: components.map((c) => ({ value: c.id, label: c.item_name })),
+      source: unitNameSource,
     },
+  ];
+
+  // Seluruh barang yang cocok dengan pencarian dan filter (semua halaman)
+  const fetchExportData = async () => {
+    const res = await fetchAllPages(inventoryApi.getAllItems, {
+      search: search || undefined,
+      status_id: filterStatus || undefined,
+      component_id: filterComponent || undefined,
+    });
+    return (res.data?.data || []).map((it, idx) => ({
+      no: idx + 1,
+      serial_number: it.serial_number || (it.has_serial_number === false ? "Tanpa SN" : "-"),
+      component_name: it.component_name || "-",
+      brand: it.brand || "-",
+      division: it.division || "-",
+      status: STATUS_LABELS[it.status] || it.status || "-",
+      notes: it.notes || "-",
+    }));
+  };
+
+  const exportColumns = [
+    { key: "no", header: "No." },
+    { key: "serial_number", header: "Nomor Seri" },
+    { key: "component_name", header: "Unit" },
+    { key: "brand", header: "Merek" },
+    { key: "division", header: "Divisi" },
+    { key: "status", header: "Status" },
+    { key: "notes", header: "Catatan" },
   ];
 
   return (
@@ -211,7 +235,10 @@ export default function ItemListPage() {
         </div>
       )}
 
-      <FilterBar filters={filters} />
+      <FilterBar filters={filters}>
+        <ExportButton fetchData={fetchExportData} columns={exportColumns}
+          filename={`Daftar_Barang_BMKG_${todayLocal()}`} type="csv" />
+      </FilterBar>
 
       <DataTable
         columns={columns}
@@ -232,7 +259,7 @@ export default function ItemListPage() {
         open={!!deleteItem}
         onOpenChange={() => setDeleteItem(null)}
         title="Hapus Barang"
-        message={`Anda akan menghapus barang ${deleteItem?.serial_number || "-"} (${deleteItem?.component_name || ""}) dengan status ${STATUS_LABELS[deleteItem?.status] || deleteItem?.status}. Status barang akan diubah menjadi "Dihapuskan".`}
+        message={`Anda akan menghapus barang ${snLabel(deleteItem?.serial_number, deleteItem?.id)} (${deleteItem?.component_name || ""}) dengan status ${STATUS_LABELS[deleteItem?.status] || deleteItem?.status}. Status barang akan diubah menjadi "Dihapuskan".`}
         onConfirm={() => deleteItem && deleteMutation.mutate(deleteItem.id)}
         confirmLabel="Hapus"
         variant="danger"
@@ -247,7 +274,7 @@ export default function ItemListPage() {
             onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-semibold text-gray-800">
-                Riwayat Status: {historyItem.item.serial_number || `#${historyItem.item.id}`}
+                Riwayat Status: {snLabel(historyItem.item.serial_number, historyItem.item.id)}
               </h3>
               <button onClick={() => setHistoryItem(null)}
                 className="text-gray-400 hover:text-gray-600 text-lg leading-none">&times;</button>

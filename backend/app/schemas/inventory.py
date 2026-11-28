@@ -3,6 +3,9 @@ from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.schemas.common import RejectsNullFields, SerialNumber
+from app.services.serial_numbers import MAX_ITEMS_WITHOUT_SERIAL
+
 
 # ── Component ──
 
@@ -15,12 +18,13 @@ class ComponentCreate(BaseModel):
     procurement_month: int = Field(..., ge=1, le=12, description="Bulan Pengadaan (1-12)")
     supplier: Optional[str] = Field(None, max_length=150)
     total_quantity: int = Field(..., gt=0, description="Jumlah total")
+    has_serial_number: bool = Field(True, description="True: setiap barang wajib punya nomor seri")
     specifications: Optional[str] = Field(None, description="Spesifikasi teknis komponen")
     photo_url: Optional[str] = Field(None, max_length=500, description="URL absolut foto (localhost)")
     photo_path: Optional[str] = Field(None, max_length=500, description="Path absolut filesystem foto")
     division: str = Field(..., min_length=1, max_length=50, description="Divisi: Gempa Bumi, Tsunami, Percepatan Tanah")
     bmn_status: str = Field(default="BMN Pusat", max_length=50, description="Status BMN (default: BMN Pusat)")
-    serial_numbers: Optional[List[Optional[str]]] = Field(
+    serial_numbers: Optional[List[Optional[SerialNumber]]] = Field(
         default_factory=list, description="Serial number untuk setiap barang fisik (sesuai quantity)"
     )
     notes: Optional[str] = None
@@ -32,7 +36,9 @@ class ItemSerialUpdate(BaseModel):
     serial_number: Optional[str] = Field(None, max_length=100)
 
 
-class ComponentUpdate(BaseModel):
+class ComponentUpdate(RejectsNullFields):
+    NOT_NULL = ("item_name", "total_quantity", "procurement_month", "division", "bmn_status", "has_serial_number")
+
     item_name: Optional[str] = Field(None, min_length=1, max_length=100)
     brand: Optional[str] = Field(None, max_length=100)
     model: Optional[str] = Field(None, max_length=100)
@@ -41,13 +47,14 @@ class ComponentUpdate(BaseModel):
     procurement_month: Optional[int] = Field(None, ge=1, le=12, description="Bulan Pengadaan (1-12)")
     supplier: Optional[str] = Field(None, max_length=150)
     total_quantity: Optional[int] = Field(None, gt=0)
+    has_serial_number: Optional[bool] = None
     specifications: Optional[str] = Field(None, description="Spesifikasi teknis komponen")
     photo_url: Optional[str] = Field(None, max_length=500, description="URL absolut foto (localhost)")
     photo_path: Optional[str] = Field(None, max_length=500, description="Path absolut filesystem foto")
     division: Optional[str] = Field(None, max_length=50)
     bmn_status: Optional[str] = Field(None, max_length=50)
     notes: Optional[str] = None
-    serial_numbers: Optional[List[Optional[str]]] = Field(
+    serial_numbers: Optional[List[Optional[SerialNumber]]] = Field(
         None, description="Serial number untuk barang baru (jika quantity bertambah)"
     )
     items: Optional[List[ItemSerialUpdate]] = Field(
@@ -80,6 +87,7 @@ class ComponentResponse(BaseModel):
     procurement_month: Optional[int] = None
     supplier: Optional[str] = None
     total_quantity: int
+    has_serial_number: bool = True
     specifications: str = ""
     photo_url: Optional[str] = None
     photo_path: Optional[str] = None
@@ -123,9 +131,16 @@ class ItemListResponse(BaseModel):
     component_name: str = ""
     brand: Optional[str] = None
     division: str = ""
+    has_serial_number: bool = True
     notes: Optional[str] = None
 
 
 class AddItemsRequest(BaseModel):
-    """Request body untuk menambah barang fisik ke unit yang sudah ada."""
-    serial_numbers: List[str] = Field(..., min_length=1, description="Nomor seri barang baru")
+    """Request body untuk menambah barang fisik ke unit yang sudah ada.
+
+    Unit bernomor seri mengisi `serial_numbers`; unit tanpa nomor seri mengisi `quantity`.
+    """
+    serial_numbers: List[SerialNumber] = Field(default_factory=list, description="Nomor seri barang baru")
+    quantity: Optional[int] = Field(
+        None, ge=1, le=MAX_ITEMS_WITHOUT_SERIAL, description="Jumlah barang baru tanpa nomor seri"
+    )

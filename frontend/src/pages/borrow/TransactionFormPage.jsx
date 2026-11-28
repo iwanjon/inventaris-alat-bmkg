@@ -2,14 +2,16 @@ import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { borrowApi } from "@/api/borrow";
-import { borrowersApi } from "@/api/borrowers";
-import { officersApi } from "@/api/officers";
 import { inventoryApi } from "@/api/inventory";
 import { uploadPhoto } from "@/api/upload";
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { ArrowLeft, Search, Plus, Trash2, Loader2, Camera, X } from "lucide-react";
 import { STATUS_LABELS } from "@/lib/constants";
+import { snLabel, todayLocal } from "@/lib/formatters";
+import SearchSelect, { useSelectedRow } from "@/components/ui/SearchSelect";
+import Incremental from "@/components/ui/Incremental";
+import { borrowerSource, officerWithNipSource } from "@/lib/selectSources";
 
 /**
  * Halaman form peminjaman — multi-komponen dengan pilihan SN.
@@ -25,7 +27,7 @@ export default function TransactionFormPage() {
 
   // Step state
   const [borrowerId, setBorrowerId] = useState("");
-  const [borrowDate, setBorrowDate] = useState(new Date().toISOString().split("T")[0]);
+  const [borrowDate, setBorrowDate] = useState(todayLocal());
   const [returnDate, setReturnDate] = useState("");
   const [officerId, setOfficerId] = useState("");
   const [cart, setCart] = useState([]); // [{ component, selectedItems: [{id, serial_number}] }]
@@ -44,20 +46,6 @@ export default function TransactionFormPage() {
   // SN selection modal state
   const [snModalComp, setSnModalComp] = useState(null); // component shown in the SN picker
   const [selectedSns, setSelectedSns] = useState(new Set()); // selected item IDs
-
-  // Fetch borrowers
-  const { data: borrowersRes } = useQuery({
-    queryKey: ["borrowers", "all"],
-    queryFn: () => borrowersApi.getBorrowers({ size: 100 }),
-    staleTime: 2 * 60_000,
-  });
-
-  // Fetch officers for dropdown
-  const { data: officersRes } = useQuery({
-    queryKey: ["officers", "active"],
-    queryFn: () => officersApi.getOfficers({ size: 100, is_active: true }),
-    staleTime: 2 * 60_000,
-  });
 
   // Debounce the unit search so the server is only hit after the user pauses typing.
   useEffect(() => {
@@ -81,8 +69,6 @@ export default function TransactionFormPage() {
 
   const pendingCompItems = itemsRes?.data?.data || [];
 
-  const borrowers = borrowersRes?.data?.data || [];
-  const officers = officersRes?.data?.data || [];
   const searchedComps = compsRes?.data?.data || [];
 
   // Load transaksi saat mode edit
@@ -123,6 +109,18 @@ export default function TransactionFormPage() {
     if (next.has(itemId)) next.delete(itemId);
     else next.add(itemId);
     setSelectedSns(next);
+  }
+
+  const allSnsSelected = pendingCompItems.every((it) => selectedSns.has(it.id));
+
+  /** Centang semua SN di modal */
+  function selectAllSns() {
+    setSelectedSns(new Set(pendingCompItems.map((it) => it.id)));
+  }
+
+  /** Hapus semua centang di modal */
+  function clearSnSelection() {
+    setSelectedSns(new Set());
   }
 
   /** Confirm the selected SNs and add them to the cart. */
@@ -272,7 +270,7 @@ export default function TransactionFormPage() {
     mutation.mutate({ photo_url: finalPhotoUrl || undefined });
   }
 
-  const selectedBorrower = borrowers.find((b) => b.id === Number(borrowerId));
+  const selectedBorrower = useSelectedRow(borrowerSource, borrowerId);
 
   return (
     <div>
@@ -303,14 +301,8 @@ export default function TransactionFormPage() {
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <h3 className="mb-3 text-sm font-semibold text-gray-700">1. Pilih Peminjam</h3>
           <div className="flex flex-wrap items-center gap-3">
-            <select value={borrowerId} onChange={(e) => setBorrowerId(e.target.value)}
-              disabled={isBorrowedEdit}
-              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 sm:w-72 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-gray-500">
-              <option value="">Pilih peminjam...</option>
-              {borrowers.map((b) => (
-                <option key={b.id} value={b.id}>{b.borrower_name} ({b.borrower_type})</option>
-              ))}
-            </select>
+            <SearchSelect source={borrowerSource} value={borrowerId} onChange={setBorrowerId}
+              placeholder="Pilih peminjam..." disabled={isBorrowedEdit} className="w-full sm:w-72" />
             {selectedBorrower && (
               <div className="flex items-center gap-2 text-sm text-gray-600">
                 <span className="text-gray-400">{selectedBorrower.institution || "Tanpa instansi"}</span>
@@ -349,18 +341,8 @@ export default function TransactionFormPage() {
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <div className="mb-4">
             <label className="mb-1 block text-xs font-medium text-gray-600">Petugas yang Mengeluarkan</label>
-            <select
-              value={officerId}
-              onChange={(e) => setOfficerId(e.target.value)}
-              className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 sm:w-72"
-            >
-              <option value="">Pilih petugas (opsional)...</option>
-              {officers.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.officer_name} {o.position ? `(${o.position})` : ""} {o.nip ? `- ${o.nip}` : ""}
-                </option>
-              ))}
-            </select>
+            <SearchSelect source={officerWithNipSource} value={officerId} onChange={setOfficerId}
+              placeholder="Pilih petugas (opsional)..." className="w-full sm:w-96" />
             <p className="mt-0.5 text-xs text-gray-400">Nama petugas yang menyerahkan barang ke peminjam</p>
           </div>
 
@@ -417,15 +399,22 @@ export default function TransactionFormPage() {
                       </td>
                       <td className="px-3 py-2">
                         <div className="flex flex-wrap gap-1">
-                          {c.selectedItems.map((it, snIdx) => (
-                            <span key={it.id} className="inline-flex items-center gap-0.5 rounded bg-blue-50 px-1.5 py-0.5 text-xs font-mono text-blue-700">
-                              {it.serial_number || `#${it.id}`}
-                              {!isBorrowedEdit && (
-                                <button type="button" onClick={() => removeSnFromCart(idx, snIdx)}
-                                  className="ml-0.5 text-blue-400 hover:text-red-500">&times;</button>
-                              )}
-                            </span>
-                          ))}
+                          <Incremental items={c.selectedItems}>
+                            {(visible, more) => (
+                              <>
+                                {visible.map((it, snIdx) => (
+                                  <span key={it.id} className="inline-flex items-center gap-0.5 rounded bg-blue-50 px-1.5 py-0.5 text-xs font-mono text-blue-700">
+                                    {snLabel(it.serial_number, it.id)}
+                                    {!isBorrowedEdit && (
+                                      <button type="button" onClick={() => removeSnFromCart(idx, snIdx)}
+                                        className="ml-0.5 text-blue-400 hover:text-red-500">&times;</button>
+                                    )}
+                                  </span>
+                                ))}
+                                {more}
+                              </>
+                            )}
+                          </Incremental>
                           {!isBorrowedEdit && (
                             <button type="button" onClick={() => openSnModal(c.component)}
                               className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-xs text-blue-500 hover:bg-blue-50">
@@ -546,20 +535,39 @@ export default function TransactionFormPage() {
             ) : pendingCompItems.length === 0 ? (
               <p className="py-6 text-center text-sm text-gray-400">Tidak ada item tersedia untuk unit ini.</p>
             ) : (
-              <div className="mb-4 max-h-56 overflow-y-auto rounded-md border border-gray-200">
-                {pendingCompItems.map((it) => (
-                  <label key={it.id}
-                    className={`flex cursor-pointer items-center gap-3 border-b border-gray-100 px-3 py-2 text-sm last:border-0 hover:bg-slate-50 ${
-                      selectedSns.has(it.id) ? "bg-blue-50" : ""
-                    }`}>
-                    <input type="checkbox" checked={selectedSns.has(it.id)}
-                      onChange={() => toggleSn(it.id)}
-                      className="h-4 w-4 rounded border-gray-300 text-slate-800 focus:ring-slate-400" />
-                    <span className="font-mono text-xs text-slate-700">{it.serial_number || `Barang #${it.id}`}</span>
-                    <span className="ml-auto text-xs text-emerald-600">{STATUS_LABELS[it.status] || it.status}</span>
-                  </label>
-                ))}
-              </div>
+              <>
+                <div className="mb-2 flex items-center justify-end gap-4">
+                  <button type="button" onClick={selectAllSns} disabled={allSnsSelected}
+                    className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-300 disabled:no-underline">
+                    Pilih semua ({pendingCompItems.length})
+                  </button>
+                  <button type="button" onClick={clearSnSelection} disabled={selectedSns.size === 0}
+                    className="text-xs font-medium text-blue-600 hover:underline disabled:cursor-not-allowed disabled:text-gray-300 disabled:no-underline">
+                    Batal pilih semua
+                  </button>
+                </div>
+                <div className="mb-4 max-h-56 overflow-y-auto rounded-md border border-gray-200">
+                  <Incremental items={pendingCompItems}>
+                    {(visible, more) => (
+                      <>
+                        {visible.map((it) => (
+                          <label key={it.id}
+                            className={`flex cursor-pointer items-center gap-3 border-b border-gray-100 px-3 py-2 text-sm last:border-0 hover:bg-slate-50 ${
+                              selectedSns.has(it.id) ? "bg-blue-50" : ""
+                            }`}>
+                            <input type="checkbox" checked={selectedSns.has(it.id)}
+                              onChange={() => toggleSn(it.id)}
+                              className="h-4 w-4 rounded border-gray-300 text-slate-800 focus:ring-slate-400" />
+                            <span className="font-mono text-xs text-slate-700">{snLabel(it.serial_number, it.id)}</span>
+                            <span className="ml-auto text-xs text-emerald-600">{STATUS_LABELS[it.status] || it.status}</span>
+                          </label>
+                        ))}
+                        {more}
+                      </>
+                    )}
+                  </Incremental>
+                </div>
+              </>
             )}
 
             <div className="flex justify-between items-center">

@@ -1,9 +1,12 @@
+import SearchSelect from "./SearchSelect";
+
 /**
  * Baris filter dengan beberapa select dropdown inline.
  *
  * @param {object} props
  * @param {object[]} props.filters - Array konfigurasi filter:
  *   [{ label, key, options: [{value, label}], value, onChange }]
+ *   Untuk data yang banyak, ganti `options` dengan `source` (lihat lib/selectSources.js).
  * @param {React.ReactNode} [props.children] - Konten tambahan (tombol, dll.)
  */
 export default function FilterBar({ filters, children }) {
@@ -12,6 +15,10 @@ export default function FilterBar({ filters, children }) {
       {filters.map((filter) => (
         <div key={filter.key} className="flex items-center gap-2">
           <label className="text-xs font-medium text-gray-500">{filter.label}</label>
+          {filter.source ? (
+            <SearchSelect source={filter.source} value={filter.value ?? ""} placeholder="Semua" ariaLabel={filter.label}
+              onChange={(value) => filter.onChange(value || undefined)} className="w-56" />
+          ) : (
           <select
             value={filter.value ?? ""}
             onChange={(e) => filter.onChange(e.target.value || undefined)}
@@ -24,6 +31,7 @@ export default function FilterBar({ filters, children }) {
               </option>
             ))}
           </select>
+          )}
         </div>
       ))}
       {children && <div className="ml-auto flex gap-2">{children}</div>}

@@ -15,6 +15,9 @@ import { formatDate } from "@/lib/formatters";
 import { STATUS_LABELS } from "@/lib/constants";
 import { Plus, Eye, Ban, FileDown, FileUp, Trash2, Pencil, Mail, Send, ArrowUp, ArrowDown } from "lucide-react";
 import DatePresetFilter from "@/components/ui/DatePresetFilter";
+import { fetchAllPages } from "@/lib/fetchAll";
+import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/utils";
 
 /**
  * Halaman daftar transaksi peminjaman.
@@ -77,6 +80,7 @@ export default function TransactionListPage() {
   const cancelMutation = useMutation({
     mutationFn: (id) => borrowApi.cancel(id),
     onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["transactions"] }); setCancelId(null); },
+    onError: (err) => toast.error(getErrorMessage(err, "Gagal membatalkan transaksi")),
   });
 
   const deleteMutation = useMutation({
@@ -305,16 +309,14 @@ export default function TransactionListPage() {
 
   // Fungsi mengambil seluruh data yang cocok dengan filter untuk ekspor (lintas halaman)
   const fetchExportData = async () => {
-    const res = await borrowApi.getTransactions({
-      page: 1,
-      size: 10000,
+    const res = await fetchAllPages(borrowApi.getTransactions, {
       search: search || undefined,
       borrower_name: search || undefined,
       status: filterStatus || undefined,
       start_date: startDate || undefined,
       end_date: endDate || undefined,
       order_dir: sortOrder,
-    });
+    }, 10000);
     const allTxs = res?.data?.data || [];
     const rows = [];
     const spanKeys = ["no", "transaction_number", "borrower_name", "officer_name", "borrow_date", "return_date", "status"];

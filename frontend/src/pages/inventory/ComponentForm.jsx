@@ -8,6 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { inventoryApi } from "@/api/inventory";
 import { uploadPhoto } from "@/api/upload";
 import { MONTHS } from "@/lib/constants";
+import Incremental from "@/components/ui/Incremental";
 
 /** Schema validasi form komponen */
 const componentSchema = z.object({
@@ -45,6 +46,8 @@ export default function ComponentForm({ open, onClose, editData, onSuccess }) {
   const watchedQuantity = useWatch({ control, name: "total_quantity" }) || 1;
   const [serialNumbers, setSerialNumbers] = useState([{ id: null, sn: "" }]);
   const [snError, setSnError] = useState("");
+  // Apakah barang unit ini punya nomor seri; bawaan Ya agar SN tidak terlewat
+  const [usesSerial, setUsesSerial] = useState(true);
 
   // Photo state
   const [photoFile, setPhotoFile] = useState(null);
@@ -54,6 +57,8 @@ export default function ComponentForm({ open, onClose, editData, onSuccess }) {
   const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
+    setUsesSerial(editData ? editData.has_serial_number !== false : true);
+    setSnError("");
     if (editData) {
       reset({
         item_name: editData.item_name || "",
@@ -123,15 +128,21 @@ export default function ComponentForm({ open, onClose, editData, onSuccess }) {
       const payload = {
         ...data,
         bmn_status: data.bmn_status || "BMN Pusat",
+        has_serial_number: usesSerial,
         procurement_year: data.procurement_year ? Number(data.procurement_year) : undefined,
         procurement_month: data.procurement_month ? Number(data.procurement_month) : undefined,
         photo_url: finalPhoto.full_url || undefined,
         photo_path: finalPhoto.absolute_path || undefined,
       };
       if (isEdit) {
+        // Jumlah tidak bisa diubah di form ini, jadi tidak dikirim. Nilai di form bisa
+        // sudah usang (atau 1 untuk unit berjumlah 0) dan akan mengubah jumlah barang.
+        delete payload.total_quantity;
         // Edit mode: send serial number updates for existing items (by id)
-        payload.items = serialNumbers.map((x) => ({ id: x.id, serial_number: x.sn.trim() || null }));
-      } else {
+        if (usesSerial) {
+          payload.items = serialNumbers.map((x) => ({ id: x.id, serial_number: x.sn.trim() || null }));
+        }
+      } else if (usesSerial) {
         // Create mode: send serial numbers for the new items
         payload.serial_numbers = serialNumbers.map((x) => x.sn.trim() || null);
       }
@@ -144,15 +155,19 @@ export default function ComponentForm({ open, onClose, editData, onSuccess }) {
 
   function onSubmit(data) {
     setSnError("");
+    if (!usesSerial) {
+      mutation.mutate(data);
+      return;
+    }
 
-    // Validasi SN: tidak boleh kosong dan tidak boleh duplikat
+    // Validasi SN: tidak boleh kosong, bukan "-", dan tidak boleh duplikat
     const trimmedSns = serialNumbers.map((x) => x.sn.trim());
     const emptyIndexes = [];
     const seen = new Set();
     const dupes = new Set();
 
     trimmedSns.forEach((sn, i) => {
-      if (!sn) emptyIndexes.push(i + 1);
+      if (!sn || sn === "-") emptyIndexes.push(i + 1);
       else if (seen.has(sn)) dupes.add(sn);
       else seen.add(sn);
     });
@@ -249,6 +264,27 @@ export default function ComponentForm({ open, onClose, editData, onSuccess }) {
           <input type="text" placeholder="Contoh: CTBTO" className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400" {...register("supplier")} />
         </div>
 
+        {/* Nomor seri: dipakai atau tidak */}
+        <fieldset>
+          <legend className="mb-1 block text-sm font-medium text-gray-700">
+            Apakah barang ini memiliki Nomor Seri? <span className="text-red-500">*</span>
+          </legend>
+          <div className="space-y-1.5">
+            {[
+              { value: true, label: "Ya", hint: "setiap barang wajib diisi nomor serinya" },
+              { value: false, label: "Tidak", hint: "contoh: kabel, adaptor, baut" },
+            ].map((option) => (
+              <label key={option.label} className="flex cursor-pointer items-center gap-2 text-sm text-gray-700">
+                <input type="radio" name="uses_serial" checked={usesSerial === option.value}
+                  onChange={() => { setUsesSerial(option.value); setSnError(""); }}
+                  className="h-4 w-4" />
+                <span className="font-medium">{option.label}</span>
+                <span className="text-xs text-gray-400">{option.hint}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
         {/* Jumlah */}
         <div>
           <label className="mb-1 block text-sm font-medium text-gray-700">Jumlah Total <span className="text-red-500">*</span></label>
@@ -298,7 +334,15 @@ export default function ComponentForm({ open, onClose, editData, onSuccess }) {
         </div>
 
         {/* Input Serial Number per barang */}
-        {watchedQuantity > 0 && (
+        {!usesSerial && (
+          <p className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-gray-600">
+            {isEdit
+              ? "Barang unit ini disimpan tanpa nomor seri."
+              : `${Number(watchedQuantity) || 1} barang tanpa nomor seri akan dibuat.`}
+          </p>
+        )}
+
+        {usesSerial && watchedQuantity > 0 && (
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
             <h4 className="mb-3 text-sm font-semibold text-gray-700 flex items-center gap-1.5">
               <Hash className="h-4 w-4 text-gray-400" /> Nomor Seri per Barang <span className="text-red-500">*</span> ({serialNumbers.length} barang)
@@ -309,25 +353,32 @@ export default function ComponentForm({ open, onClose, editData, onSuccess }) {
                 : "Wajib diisi. Isi serial number untuk setiap barang fisik."}
             </p>
             <div className="max-h-36 overflow-y-auto rounded-md border border-gray-200 bg-white p-2">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {serialNumbers.map((entry, idx) => (
-                  <div key={idx} className="flex items-center gap-2">
-                    <span className="w-6 text-xs font-medium text-gray-400 text-right">{idx + 1}.</span>
-                    <input
-                      type="text"
-                      value={entry.sn}
-                      onChange={(e) => {
-                        setSerialNumbers((prev) =>
-                          prev.map((x, i) => (i === idx ? { ...x, sn: e.target.value } : x))
-                        );
-                      }}
-                      placeholder={`SN barang ke-${idx + 1}`}
-                      className="flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs outline-none focus:ring-1 focus:ring-slate-400 font-mono"
-                      required={!isEdit}
-                    />
-                  </div>
-                ))}
-              </div>
+              <Incremental items={serialNumbers}>
+                {(visible, more) => (
+                  <>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {visible.map((entry, idx) => (
+                        <div key={idx} className="flex items-center gap-2">
+                          <span className="w-6 text-xs font-medium text-gray-400 text-right">{idx + 1}.</span>
+                          <input
+                            type="text"
+                            value={entry.sn}
+                            onChange={(e) => {
+                              setSerialNumbers((prev) =>
+                                prev.map((x, i) => (i === idx ? { ...x, sn: e.target.value } : x))
+                              );
+                            }}
+                            placeholder={`SN barang ke-${idx + 1}`}
+                            className="flex-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs outline-none focus:ring-1 focus:ring-slate-400 font-mono"
+                            required={!isEdit}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                    {more}
+                  </>
+                )}
+              </Incremental>
             </div>
             {snError && (
               <p className="mt-2 text-xs text-red-500">{snError}</p>

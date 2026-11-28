@@ -1,7 +1,4 @@
 import { useState } from "react";
-import { jsPDF } from "jspdf";
-import autoTable from "jspdf-autotable";
-import * as XLSX from "xlsx";
 import { FileDown, FileSpreadsheet, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -14,7 +11,7 @@ import { toast } from "sonner";
  * @param {() => Promise<object[]>} [props.fetchData] - Fungsi async pengambil seluruh data filter
  * @param {object[]} props.columns     - Definisi kolom: [{ key, header, render? }]
  * @param {string}   props.filename    - Nama file (tanpa ekstensi)
- * @param {"pdf"|"excel"} props.type   - Jenis export
+ * @param {"pdf"|"excel"|"csv"} props.type - Jenis export
  * @param {string}   [props.title]     - Judul laporan (hanya untuk PDF)
  */
 export default function ExportButton({ data, fetchData, columns, filename, type, title }) {
@@ -28,7 +25,7 @@ export default function ExportButton({ data, fetchData, columns, filename, type,
     <FileSpreadsheet className="h-4 w-4" />
   );
 
-  const label = isExporting ? "Mengekspor..." : type === "pdf" ? "PDF" : "Excel";
+  const label = isExporting ? "Mengekspor..." : LABELS[type];
 
   async function handleExport() {
     if (isExporting) return;
@@ -41,11 +38,7 @@ export default function ExportButton({ data, fetchData, columns, filename, type,
           toast.info("Tidak ada data untuk diekspor");
           return;
         }
-        if (type === "pdf") {
-          exportPDF(rows, columns, filename, title);
-        } else {
-          exportExcel(rows, columns, filename);
-        }
+        await exportRows(rows);
         const txCount = rows.filter((r) => !r._isSubRow).length;
         toast.success(`Berhasil mengekspor ${txCount} data (${type.toUpperCase()})`);
       } catch (err) {
@@ -55,9 +48,19 @@ export default function ExportButton({ data, fetchData, columns, filename, type,
         setIsExporting(false);
       }
     } else if (data && data.length > 0) {
-      if (type === "pdf") exportPDF(data, columns, filename, title);
-      else exportExcel(data, columns, filename);
+      try {
+        await exportRows(data);
+      } catch (err) {
+        console.error("Export error:", err);
+        toast.error("Gagal mengekspor data: " + (err.message || "Terjadi kesalahan"));
+      }
     }
+  }
+
+  function exportRows(rows) {
+    if (type === "pdf") return exportPDF(rows, columns, filename, title);
+    if (type === "csv") return exportCSV(rows, columns, filename);
+    return exportExcel(rows, columns, filename);
   }
 
   const isDisabled = isExporting || (!fetchData && (!data || data.length === 0));
@@ -68,15 +71,53 @@ export default function ExportButton({ data, fetchData, columns, filename, type,
       onClick={handleExport}
       disabled={isDisabled}
       className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 active:bg-gray-100 transition-colors disabled:cursor-not-allowed disabled:opacity-50 shadow-sm"
-      title={`Ekspor seluruh data ke ${type.toUpperCase()}`}
+      title={`Ekspor seluruh data ke ${LABELS[type]}`}
     >
       {icon} {label}
     </button>
   );
 }
 
+const LABELS = { pdf: "PDF", excel: "Excel", csv: "CSV" };
+
+/** Baris tabel ({ judul kolom: isi }) untuk Excel dan CSV */
+function toSheetRows(data, columns) {
+  return data.map((row) => {
+    const obj = {};
+    columns.forEach((col) => {
+      const val = col.render ? col.render(row) : row[col.key];
+      obj[col.header] = typeof val === "object" && val?.props?.children ? String(val.props.children) : (val ?? "");
+    });
+    return obj;
+  });
+}
+
+/** Teks yang diawali = + - @ akan dijalankan Excel sebagai rumus; beri tanda kutip di depannya. */
+function asPlainText(value) {
+  return typeof value === "string" && value !== "-" && /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
+/** Export data ke CSV (UTF-8, pemisah koma) */
+async function exportCSV(data, columns, filename) {
+  const XLSX = await import("xlsx"); // pustaka besar: diunduh saat dipakai
+  const rows = toSheetRows(data, columns).map((row) =>
+    Object.fromEntries(Object.entries(row).map(([key, value]) => [key, asPlainText(value)]))
+  );
+  const csv = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows));
+  // BOM di awal agar Excel membaca huruf non-ASCII dengan benar
+  const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${filename}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 /** Export data ke PDF */
-function exportPDF(data, columns, filename, title) {
+async function exportPDF(data, columns, filename, title) {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
   const useLandscape = columns.length > 7;
   const doc = new jsPDF({
     orientation: useLandscape ? "landscape" : "portrait",
@@ -142,16 +183,9 @@ function exportPDF(data, columns, filename, title) {
 }
 
 /** Export data ke Excel */
-function exportExcel(data, columns, filename) {
-  const rows = data.map((row) => {
-    const obj = {};
-    columns.forEach((col) => {
-      const val = col.render ? col.render(row) : row[col.key];
-      obj[col.header] = typeof val === "object" && val?.props?.children ? String(val.props.children) : (val ?? "");
-    });
-    return obj;
-  });
-  const ws = XLSX.utils.json_to_sheet(rows);
+async function exportExcel(data, columns, filename) {
+  const XLSX = await import("xlsx");
+  const ws = XLSX.utils.json_to_sheet(toSheetRows(data, columns));
 
   // Buat merge range untuk baris yang memiliki _rowSpan
   const merges = [];

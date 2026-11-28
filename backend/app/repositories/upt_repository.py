@@ -25,6 +25,10 @@ class UptRepository(BaseRepository[Upt]):
             db.query(Upt).filter(func.lower(Upt.name) == name.strip().lower())
         ).first()
 
+    def get_by_name_any(self, db: Session, name: str) -> Upt | None:
+        """Cari nama termasuk data yang sudah dihapus (kolom name unik di database)."""
+        return db.query(Upt).filter(func.lower(Upt.name) == name.strip().lower()).first()
+
     def get_paged(
         self,
         db: Session,

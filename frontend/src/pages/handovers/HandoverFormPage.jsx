@@ -1,13 +1,16 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { handoversApi } from "@/api/handovers";
 import { inventoryApi } from "@/api/inventory";
-import { officersApi } from "@/api/officers";
 import { uptsApi } from "@/api/upts";
 import { uploadPhoto } from "@/api/upload";
 import PageHeader from "@/components/ui/PageHeader";
 import { ArrowLeft, Search, Plus, Trash2, Loader2, Camera, X } from "lucide-react";
+import { snLabel, todayLocal } from "@/lib/formatters";
+import SearchSelect from "@/components/ui/SearchSelect";
+import Incremental from "@/components/ui/Incremental";
+import { officerSource } from "@/lib/selectSources";
 
 export default function HandoverFormPage() {
   const navigate = useNavigate();
@@ -21,7 +24,7 @@ export default function HandoverFormPage() {
   const [recipientNip, setRecipientNip] = useState("");
   const [uptDropdownOpen, setUptDropdownOpen] = useState(false);
 
-  const [handoverDate, setHandoverDate] = useState(new Date().toISOString().split("T")[0]);
+  const [handoverDate, setHandoverDate] = useState(todayLocal());
   const [officerId, setOfficerId] = useState("");
   const [notes, setNotes] = useState("");
   const [cart, setCart] = useState([]); // selected items
@@ -38,11 +41,18 @@ export default function HandoverFormPage() {
   const [pendingItems, setPendingItems] = useState([]);
   const [selectedSns, setSelectedSns] = useState(new Set());
 
-  // Master UPT untuk autocomplete dropdown
+  // Master UPT untuk autocomplete dropdown: dicari di server sesaat setelah mengetik
+  const [uptSearch, setUptSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setUptSearch(uptReceiver.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [uptReceiver]);
+
   const { data: uptsRes } = useQuery({
-    queryKey: ["upts", "active"],
-    queryFn: () => uptsApi.getUpts({ size: 100, is_active: true }),
+    queryKey: ["upts", "search", uptSearch],
+    queryFn: () => uptsApi.getUpts({ size: 100, is_active: true, search: uptSearch || undefined }),
     staleTime: 2 * 60_000,
+    placeholderData: keepPreviousData,
   });
   const allUpts = uptsRes?.data?.data || [];
 
@@ -50,14 +60,6 @@ export default function HandoverFormPage() {
   const filteredUpts = allUpts.filter((u) =>
     u.name.toLowerCase().includes(uptReceiver.trim().toLowerCase())
   );
-
-  // Officers
-  const { data: officersRes } = useQuery({
-    queryKey: ["officers", "active"],
-    queryFn: () => officersApi.getOfficers({ size: 100, is_active: true }),
-    staleTime: 2 * 60_000,
-  });
-  const officers = officersRes?.data?.data || [];
 
   // Search components
   const { data: compsRes } = useQuery({
@@ -306,18 +308,8 @@ export default function HandoverFormPage() {
               <label className="mb-1 block text-xs font-medium text-gray-600">
                 Petugas Penyerah <span className="text-xs text-gray-400 font-normal">(BMKG)</span>
               </label>
-              <select
-                value={officerId}
-                onChange={(e) => setOfficerId(e.target.value)}
-                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm outline-none transition focus:border-slate-500 focus:ring-2 focus:ring-slate-400"
-              >
-                <option value="">Pilih petugas (opsional)...</option>
-                {officers.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.officer_name} {o.position ? `(${o.position})` : ""}
-                  </option>
-                ))}
-              </select>
+              <SearchSelect source={officerSource} value={officerId} onChange={setOfficerId}
+                placeholder="Pilih petugas (opsional)..." />
             </div>
 
             {/* Field Catatan */}
@@ -364,29 +356,36 @@ export default function HandoverFormPage() {
 
           {cart.length > 0 && (
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-100 bg-gray-50 text-left">
-                    <th className="px-3 py-2 font-semibold text-gray-600">Unit</th>
-                    <th className="px-3 py-2 font-semibold text-gray-600">Nomor Seri</th>
-                    <th className="px-3 py-2 font-semibold text-gray-600"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {cart.map((item, idx) => (
-                    <tr key={`${item.id}-${idx}`}>
-                      <td className="px-3 py-2 text-sm text-slate-700">{item.component_name}</td>
-                      <td className="px-3 py-2">
-                        <span className="font-mono text-xs text-slate-700">{item.serial_number || `#${item.id}`}</span>
-                      </td>
-                      <td className="px-3 py-2">
-                        <button type="button" onClick={() => removeFromCart(idx)}
-                          className="rounded-md p-1 text-red-500 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <Incremental items={cart}>
+                {(visible, more) => (
+                  <>
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-gray-100 bg-gray-50 text-left">
+                          <th className="px-3 py-2 font-semibold text-gray-600">Unit</th>
+                          <th className="px-3 py-2 font-semibold text-gray-600">Nomor Seri</th>
+                          <th className="px-3 py-2 font-semibold text-gray-600"></th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {visible.map((item, idx) => (
+                          <tr key={`${item.id}-${idx}`}>
+                            <td className="px-3 py-2 text-sm text-slate-700">{item.component_name}</td>
+                            <td className="px-3 py-2">
+                              <span className="font-mono text-xs text-slate-700">{snLabel(item.serial_number, item.id)}</span>
+                            </td>
+                            <td className="px-3 py-2">
+                              <button type="button" onClick={() => removeFromCart(idx)}
+                                className="rounded-md p-1 text-red-500 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {more}
+                  </>
+                )}
+              </Incremental>
               <p className="mt-2 text-xs text-gray-500">Total: {cart.length} barang</p>
             </div>
           )}
@@ -448,15 +447,22 @@ export default function HandoverFormPage() {
               <p className="py-6 text-center text-sm text-gray-400">Tidak ada item Tersedia untuk unit ini.</p>
             ) : (
               <div className="mb-4 max-h-56 overflow-y-auto rounded-md border border-gray-200">
-                {pendingItems.map((it) => (
-                  <label key={it.id}
-                    className={`flex cursor-pointer items-center gap-3 border-b border-gray-100 px-3 py-2 text-sm last:border-0 hover:bg-slate-50 ${selectedSns.has(it.id) ? "bg-blue-50" : ""}`}>
-                    <input type="checkbox" checked={selectedSns.has(it.id)}
-                      onChange={() => toggleSn(it.id)}
-                      className="h-4 w-4 rounded border-gray-300" />
-                    <span className="font-mono text-xs">{it.serial_number || `#${it.id}`}</span>
-                  </label>
-                ))}
+                <Incremental items={pendingItems}>
+                  {(visible, more) => (
+                    <>
+                      {visible.map((it) => (
+                        <label key={it.id}
+                          className={`flex cursor-pointer items-center gap-3 border-b border-gray-100 px-3 py-2 text-sm last:border-0 hover:bg-slate-50 ${selectedSns.has(it.id) ? "bg-blue-50" : ""}`}>
+                          <input type="checkbox" checked={selectedSns.has(it.id)}
+                            onChange={() => toggleSn(it.id)}
+                            className="h-4 w-4 rounded border-gray-300" />
+                          <span className="font-mono text-xs">{snLabel(it.serial_number, it.id)}</span>
+                        </label>
+                      ))}
+                      {more}
+                    </>
+                  )}
+                </Incremental>
               </div>
             )}
             <div className="flex justify-between items-center">

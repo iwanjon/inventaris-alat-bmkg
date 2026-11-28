@@ -8,24 +8,54 @@ import axios from "axios";
  * Interceptor response: jika 401, coba refresh token dulu,
  * lalu retry request yang gagal. Jika refresh gagal → redirect login.
  */
+const BASE_URL = import.meta.env.VITE_API_BASE_URL || "/api/v1";
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || "/api/v1",
+  baseURL: BASE_URL,
   headers: { "Content-Type": "application/json" },
 });
 
-// Track apakah sedang proses refresh (hindari multiple refresh concurrent)
-let isRefreshing = false;
-let failedQueue = [];
+/** Hapus token dan data pengguna dari sesi browser. */
+export function clearSession() {
+  sessionStorage.removeItem("access_token");
+  sessionStorage.removeItem("refresh_token");
+  sessionStorage.removeItem("user");
+}
 
-function processQueue(error, token = null) {
-  failedQueue.forEach((prom) => {
-    if (error) {
-      prom.reject(error);
-    } else {
-      prom.resolve(token);
-    }
+// Mengikuti VITE_APP_BASE_PATH, mis. "/inventaris-app/login"
+const LOGIN_PATH = `${import.meta.env.BASE_URL}login`;
+
+function redirectToLogin() {
+  if (window.location.pathname !== LOGIN_PATH) {
+    window.location.href = LOGIN_PATH;
+  }
+}
+
+async function requestNewTokens() {
+  const res = await axios.post(`${BASE_URL}/auth/refresh`, {
+    refresh_token: sessionStorage.getItem("refresh_token"),
   });
-  failedQueue = [];
+  const { access_token, refresh_token, user } = res.data;
+  sessionStorage.setItem("access_token", access_token);
+  sessionStorage.setItem("refresh_token", refresh_token);
+  sessionStorage.setItem("user", JSON.stringify(user));
+  return res.data;
+}
+
+let refreshInProgress = null;
+
+/**
+ * Perbarui token. Setiap refresh token hanya bisa dipakai sekali, jadi semua
+ * pemanggil yang bersamaan (timer dan request yang gagal) berbagi satu permintaan.
+ * @returns {Promise<{access_token: string, refresh_token: string, user: object}>}
+ */
+export function refreshSession() {
+  if (!refreshInProgress) {
+    refreshInProgress = requestNewTokens().finally(() => {
+      refreshInProgress = null;
+    });
+  }
+  return refreshInProgress;
 }
 
 // ----- Request Interceptor -----
@@ -46,6 +76,12 @@ api.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
+    // Error validasi (422) berupa daftar objek; jadikan teks agar aman ditampilkan
+    const detail = error.response?.data?.detail;
+    if (Array.isArray(detail)) {
+      error.response.data.detail = detail.map((entry) => entry.msg).join("; ");
+    }
+
     if (error.response?.status === 401 && !originalRequest._retry) {
       // Jangan refresh untuk endpoint auth sendiri (login, refresh)
       if (originalRequest.url?.includes("/auth/refresh") ||
@@ -53,59 +89,25 @@ api.interceptors.response.use(
         return Promise.reject(error);
       }
 
-      if (isRefreshing) {
-        // Tunda request sampai refresh selesai
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            originalRequest.headers.Authorization = `Bearer ${token}`;
-            return api(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
-      }
-
       originalRequest._retry = true;
-      isRefreshing = true;
 
-      const refreshToken = sessionStorage.getItem("refresh_token");
-      if (!refreshToken) {
-        isRefreshing = false;
-        processQueue("No refresh token");
-        sessionStorage.removeItem("access_token");
-        sessionStorage.removeItem("refresh_token");
-        sessionStorage.removeItem("user");
-        if (window.location.pathname !== "/login") {
-          window.location.href = "/login";
-        }
+      if (!sessionStorage.getItem("refresh_token")) {
+        clearSession();
+        redirectToLogin();
         return Promise.reject(error);
       }
 
+      let tokens;
       try {
-        const res = await axios.post(
-          `${import.meta.env.VITE_API_BASE_URL || "/api/v1"}/auth/refresh`,
-          { refresh_token: refreshToken }
-        );
-        const { access_token, refresh_token } = res.data;
-        sessionStorage.setItem("access_token", access_token);
-        sessionStorage.setItem("refresh_token", refresh_token);
-
-        isRefreshing = false;
-        processQueue(null, access_token);
-
-        originalRequest.headers.Authorization = `Bearer ${access_token}`;
-        return api(originalRequest);
+        tokens = await refreshSession();
       } catch (refreshError) {
-        isRefreshing = false;
-        processQueue(refreshError);
-        sessionStorage.removeItem("access_token");
-        sessionStorage.removeItem("refresh_token");
-        sessionStorage.removeItem("user");
-        if (window.location.pathname !== "/login") {
-          window.location.href = "/login";
-        }
+        clearSession();
+        redirectToLogin();
         return Promise.reject(refreshError);
       }
+
+      originalRequest.headers.Authorization = `Bearer ${tokens.access_token}`;
+      return api(originalRequest);
     }
 
     return Promise.reject(error);

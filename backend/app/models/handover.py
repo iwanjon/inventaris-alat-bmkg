@@ -26,9 +26,9 @@ class Handover(Base):
     created_at = Column(DateTime, server_default=func.now())
     completed_at = Column(DateTime, nullable=True, comment="Waktu pelimpahan selesai")
 
-    upt = relationship("Upt", back_populates="handovers", lazy="selectin")
-    officer = relationship("Officer", lazy="selectin")
-    items = relationship("HandoverItem", back_populates="handover", lazy="selectin",
+    upt = relationship("Upt", back_populates="handovers", lazy="select")
+    officer = relationship("Officer", lazy="select")
+    items = relationship("HandoverItem", back_populates="handover", lazy="select",
                          cascade="all, delete-orphan")
 
     def __repr__(self):

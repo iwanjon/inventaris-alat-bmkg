@@ -1,7 +1,19 @@
 """DashboardService — agregasi data untuk dashboard."""
 from sqlalchemy.orm import Session
 
+from app.core.constants import ItemStatus
 from app.repositories.dashboard_repository import DashboardRepository
+
+# Key respons → nama status di database
+STATUS_SUMMARY_KEYS = {
+    "available": ItemStatus.AVAILABLE,
+    "on_hold": ItemStatus.ON_HOLD,
+    "borrowed": ItemStatus.BORROWED,
+    "maintenance": ItemStatus.MAINTENANCE,
+    "broken": ItemStatus.BROKEN,
+    "deleted": ItemStatus.DELETED,
+    "transferred": ItemStatus.TRANSFERRED,
+}
 
 
 class DashboardService:
@@ -10,15 +22,7 @@ class DashboardService:
 
     def get_summary(self, db: Session, year: int | None = None) -> dict:
         status = self.repo.get_status_summary(db)
-        status_dict = {
-            "available": status.get("Available", 0),
-            "on_hold": status.get("On Hold", 0),
-            "borrowed": status.get("Borrowed", 0),
-            "maintenance": status.get("Maintenance", 0),
-            "broken": status.get("Broken", 0),
-            "deleted": status.get("Deleted", 0),
-            "transferred": status.get("Transferred", 0),
-        }
+        status_dict = {key: status.get(name, 0) for key, name in STATUS_SUMMARY_KEYS.items()}
         total_components = int(self.repo.get_total_components(db))
         total_items = int(self.repo.get_total_items(db))
         active_borrows = int(self.repo.get_active_borrows(db))

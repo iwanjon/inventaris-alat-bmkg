@@ -11,6 +11,10 @@ import ItemStatusTimeline from "@/components/ItemStatusTimeline";
 import { STATUS_LABELS, MONTHS } from "@/lib/constants";
 import { ArrowLeft, Calendar, Tag, Wrench, Hash, Layers, Trash2, RefreshCw, Clock, Building, Plus, X } from "lucide-react";
 import { toast } from "sonner";
+import { fetchAllPages } from "@/lib/fetchAll";
+import { snLabel } from "@/lib/formatters";
+import { getErrorMessage } from "@/lib/utils";
+import Incremental from "@/components/ui/Incremental";
 
 // Status ID mapping (dari seed: Available=1, Broken=4)
 const STATUS_IDS = { Available: 1, Broken: 4 };
@@ -31,6 +35,7 @@ export default function ComponentDetailPage() {
   const [addItemsOpen, setAddItemsOpen] = useState(false);
   const [newSerialNumbers, setNewSerialNumbers] = useState([""]);
   const [addItemsError, setAddItemsError] = useState("");
+  const [addQuantity, setAddQuantity] = useState("1"); // untuk unit tanpa nomor seri
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["component", id],
@@ -47,6 +52,7 @@ export default function ComponentDetailPage() {
 
   const comp = data?.data?.data;
   const items = itemsRes?.data?.data || [];
+  const usesSerial = comp?.has_serial_number !== false;
 
   // Delete item mutation
   const deleteMutation = useMutation({
@@ -57,6 +63,7 @@ export default function ComponentDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["components"] });
       setDeleteItem(null);
     },
+    onError: (err) => toast.error(getErrorMessage(err, "Gagal menghapus barang")),
   });
 
   // Toggle status item (Available ↔ Broken)
@@ -84,7 +91,7 @@ export default function ComponentDetailPage() {
 
   function handleShowHistory(item) {
     setHistoryItem({ item, data: null, loading: true });
-    inventoryApi.getItemHistory(item.id).then((res) => {
+    fetchAllPages((params) => inventoryApi.getItemHistory(item.id, params)).then((res) => {
       setHistoryItem((prev) => prev && { ...prev, data: res.data?.data || [], loading: false });
     }).catch(() => {
       setHistoryItem((prev) => prev && { ...prev, data: [], loading: false, error: true });
@@ -100,6 +107,7 @@ export default function ComponentDetailPage() {
       queryClient.invalidateQueries({ queryKey: ["components"] });
       setAddItemsOpen(false);
       setNewSerialNumbers([""]);
+      setAddQuantity("1");
       setAddItemsError("");
       toast.success("Barang berhasil ditambahkan");
     },
@@ -110,6 +118,15 @@ export default function ComponentDetailPage() {
 
   function handleAddItems() {
     setAddItemsError("");
+    if (!usesSerial) {
+      const quantity = Number(addQuantity);
+      if (!Number.isInteger(quantity) || quantity < 1) {
+        setAddItemsError("Jumlah barang minimal 1.");
+        return;
+      }
+      addItemsMutation.mutate({ quantity });
+      return;
+    }
     const cleaned = newSerialNumbers.map((s) => s.trim()).filter(Boolean);
     if (cleaned.length === 0) {
       setAddItemsError("Minimal 1 nomor seri harus diisi.");
@@ -167,7 +184,7 @@ export default function ComponentDetailPage() {
       {isAdmin && (
         <div className="mb-4 flex justify-end">
           <button
-            onClick={() => { setAddItemsOpen(true); setNewSerialNumbers([""]); setAddItemsError(""); }}
+            onClick={() => { setAddItemsOpen(true); setNewSerialNumbers([""]); setAddQuantity("1"); setAddItemsError(""); }}
             className="inline-flex items-center gap-1.5 rounded-md bg-slate-800 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
           >
             <Plus className="h-4 w-4" /> Tambah Barang
@@ -253,7 +270,7 @@ export default function ComponentDetailPage() {
         open={!!deleteItem}
         onOpenChange={() => setDeleteItem(null)}
         title="Hapus Item"
-        message={`Anda akan menghapus item ${deleteItem?.serial_number || "-"} dengan status ${STATUS_LABELS[deleteItem?.status] || deleteItem?.status}. Status item akan diubah menjadi "Dihapuskan" dan total quantity unit akan berkurang.`}
+        message={`Anda akan menghapus item ${snLabel(deleteItem?.serial_number, deleteItem?.id)} dengan status ${STATUS_LABELS[deleteItem?.status] || deleteItem?.status}. Status item akan diubah menjadi "Dihapuskan" dan total quantity unit akan berkurang.`}
         onConfirm={() => deleteItem && deleteMutation.mutate(deleteItem.id)}
         confirmLabel="Hapus"
         variant="danger"
@@ -272,69 +289,76 @@ export default function ComponentDetailPage() {
             </p>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-gray-100 bg-gray-50 text-left">
-                  <th className="px-4 py-2 font-semibold text-gray-600 w-16">#</th>
-                  <th className="px-4 py-2 font-semibold text-gray-600">Nomor Seri</th>
-                  <th className="px-4 py-2 font-semibold text-gray-600">Status</th>
-                  {isAdmin && <th className="px-4 py-2 font-semibold text-gray-600 w-24">Aksi</th>}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {items.map((item, idx) => {
-                  const canDelete = item.status === "Available" || item.status === "Broken";
-                  const canToggle = TOGGLE_MAP[item.status] !== undefined;
-                  const isToggling = togglingItem === item.id;
-                  return (
-                  <tr key={item.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2 text-gray-500">{idx + 1}</td>
-                    <td className="px-4 py-2">
-                      <span className={`font-mono text-xs ${item.serial_number ? "text-slate-700" : "text-gray-400 italic"}`}>
-                        {item.serial_number || "Belum diisi"}
-                      </span>
-                    </td>
-                    <td className="px-4 py-2">
-                      <StatusBadge type="status" value={item.status} />
-                    </td>
-                    {isAdmin && (
-                      <td className="px-4 py-2">
-                        <div className="flex items-center gap-1">
-                          {/* Tombol toggle status */}
-                          <button
-                            onClick={() => handleToggleStatus(item)}
-                            disabled={!canToggle || isToggling}
-                            title={canToggle
-                              ? `Ubah ke ${STATUS_LABELS[TOGGLE_MAP[item.status] === STATUS_IDS.Available ? "Available" : "Broken"]}`
-                              : "Status tidak bisa diubah manual"}
-                            className="rounded-md p-1 text-blue-600 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-30"
-                          >
-                            <RefreshCw className={`h-4 w-4 ${isToggling ? "animate-spin" : ""}`} />
-                          </button>
-                          {/* Tombol hapus */}
-                          <button
-                            onClick={() => setDeleteItem(item)}
-                            disabled={!canDelete}
-                            title={canDelete ? "Hapus item" : "Item tidak bisa dihapus (hanya Tersedia & Rusak)"}
-                            className="rounded-md p-1 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-30"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                          {/* Tombol riwayat */}
-                          <button
-                            onClick={(e) => { e.stopPropagation(); handleShowHistory(item); }}
-                            className="rounded-md p-1 text-gray-500 hover:bg-gray-100"
-                            title="Lihat riwayat status"
-                          >
-                            <Clock className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </td>
-                    )}
-                  </tr>
-                )})}
-              </tbody>
-            </table>
+            <Incremental items={items}>
+              {(visible, more) => (
+                <>
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-gray-100 bg-gray-50 text-left">
+                        <th className="px-4 py-2 font-semibold text-gray-600 w-16">#</th>
+                        <th className="px-4 py-2 font-semibold text-gray-600">Nomor Seri</th>
+                        <th className="px-4 py-2 font-semibold text-gray-600">Status</th>
+                        {isAdmin && <th className="px-4 py-2 font-semibold text-gray-600 w-24">Aksi</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {visible.map((item, idx) => {
+                        const canDelete = item.status === "Available" || item.status === "Broken";
+                        const canToggle = TOGGLE_MAP[item.status] !== undefined;
+                        const isToggling = togglingItem === item.id;
+                        return (
+                        <tr key={item.id} className="hover:bg-slate-50">
+                          <td className="px-4 py-2 text-gray-500">{idx + 1}</td>
+                          <td className="px-4 py-2">
+                            <span className={`font-mono text-xs ${item.serial_number ? "text-slate-700" : "text-gray-400 italic"}`}>
+                              {item.serial_number || (usesSerial ? "Belum diisi" : "Tanpa SN")}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2">
+                            <StatusBadge type="status" value={item.status} />
+                          </td>
+                          {isAdmin && (
+                            <td className="px-4 py-2">
+                              <div className="flex items-center gap-1">
+                                {/* Tombol toggle status */}
+                                <button
+                                  onClick={() => handleToggleStatus(item)}
+                                  disabled={!canToggle || isToggling}
+                                  title={canToggle
+                                    ? `Ubah ke ${STATUS_LABELS[TOGGLE_MAP[item.status] === STATUS_IDS.Available ? "Available" : "Broken"]}`
+                                    : "Status tidak bisa diubah manual"}
+                                  className="rounded-md p-1 text-blue-600 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-30"
+                                >
+                                  <RefreshCw className={`h-4 w-4 ${isToggling ? "animate-spin" : ""}`} />
+                                </button>
+                                {/* Tombol hapus */}
+                                <button
+                                  onClick={() => setDeleteItem(item)}
+                                  disabled={!canDelete}
+                                  title={canDelete ? "Hapus item" : "Item tidak bisa dihapus (hanya Tersedia & Rusak)"}
+                                  className="rounded-md p-1 text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-30"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                                {/* Tombol riwayat */}
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); handleShowHistory(item); }}
+                                  className="rounded-md p-1 text-gray-500 hover:bg-gray-100"
+                                  title="Lihat riwayat status"
+                                >
+                                  <Clock className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </td>
+                          )}
+                        </tr>
+                      )})}
+                    </tbody>
+                  </table>
+                  {more}
+                </>
+              )}
+            </Incremental>
           </div>
         </div>
       )}
@@ -347,7 +371,7 @@ export default function ComponentDetailPage() {
             onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-sm font-semibold text-gray-800">
-                Riwayat Status: {historyItem.item.serial_number || `#${historyItem.item.id}`}
+                Riwayat Status: {snLabel(historyItem.item.serial_number, historyItem.item.id)}
               </h3>
               <button onClick={() => setHistoryItem(null)}
                 className="text-gray-400 hover:text-gray-600 text-lg leading-none">&times;</button>
@@ -370,9 +394,19 @@ export default function ComponentDetailPage() {
       >
         <div className="space-y-4">
           <p className="text-sm text-gray-600">
-            Masukkan nomor seri untuk barang baru. Nomor seri tidak boleh sama dengan yang sudah ada pada unit ini.
+            {usesSerial
+              ? "Masukkan nomor seri untuk barang baru. Nomor seri tidak boleh sama dengan yang sudah ada pada unit ini."
+              : "Unit ini tidak memakai nomor seri. Isi jumlah barang yang ditambahkan."}
           </p>
-          {newSerialNumbers.map((sn, idx) => (
+          {!usesSerial && (
+            <div>
+              <label className="mb-1 block text-sm font-medium text-gray-700" htmlFor="add_quantity">Jumlah Barang</label>
+              <input id="add_quantity" type="number" min={1} value={addQuantity}
+                onChange={(e) => setAddQuantity(e.target.value)}
+                className="w-32 rounded-md border border-gray-300 px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-slate-400" />
+            </div>
+          )}
+          {usesSerial && newSerialNumbers.map((sn, idx) => (
             <div key={idx} className="flex items-center gap-2">
               <span className="w-6 text-right text-xs font-medium text-gray-400">{idx + 1}.</span>
               <input
@@ -394,13 +428,15 @@ export default function ComponentDetailPage() {
               )}
             </div>
           ))}
-          <button
-            type="button"
-            onClick={() => setNewSerialNumbers((prev) => [...prev, ""])}
-            className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50"
-          >
-            <Plus className="h-4 w-4" /> Tambah Baris
-          </button>
+          {usesSerial && (
+            <button
+              type="button"
+              onClick={() => setNewSerialNumbers((prev) => [...prev, ""])}
+              className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50"
+            >
+              <Plus className="h-4 w-4" /> Tambah Baris
+            </button>
+          )}
           {addItemsError && (
             <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{addItemsError}</p>
           )}

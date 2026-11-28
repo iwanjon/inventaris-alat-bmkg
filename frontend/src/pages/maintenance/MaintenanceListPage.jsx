@@ -2,7 +2,6 @@ import { useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { maintenanceApi } from "@/api/maintenance";
-import { inventoryApi } from "@/api/inventory";
 import DataTable from "@/components/ui/DataTable";
 import ExportButton from "@/components/ui/ExportButton";
 import PageHeader from "@/components/ui/PageHeader";
@@ -13,6 +12,8 @@ import { formatDate } from "@/lib/formatters";
 import { STATUS_LABELS } from "@/lib/constants";
 import { Plus, Pencil, ArrowUp, ArrowDown } from "lucide-react";
 import DatePresetFilter from "@/components/ui/DatePresetFilter";
+import { fetchAllPages } from "@/lib/fetchAll";
+import { unitNameSource } from "@/lib/selectSources";
 
 const MAINTENANCE_COLORS = {
   "In Progress": "bg-orange-100 text-orange-800",
@@ -49,15 +50,8 @@ export default function MaintenanceListPage() {
     keepPreviousData: true,
   });
 
-  const { data: compsRes } = useQuery({
-    queryKey: ["components", "all"],
-    queryFn: () => inventoryApi.getComponents({ size: 100 }),
-    staleTime: 5 * 60_000,
-  });
-
   const maints = data?.data?.data || [];
   const meta = data?.data?.meta;
-  const components = compsRes?.data?.data || [];
 
   const displayedMaints = useMemo(() => {
     if (!maints || maints.length === 0) return [];
@@ -126,23 +120,21 @@ export default function MaintenanceListPage() {
 
   const filters = [
     { label: "Unit", key: "comp", value: filterComp, onChange: (v) => { setFilterComp(v || null); setPage(1); },
-      options: components.map((c) => ({ value: c.id, label: c.item_name })) },
+      source: unitNameSource },
     { label: "Status", key: "status", value: filterStatus, onChange: (v) => { setFilterStatus(v || null); setPage(1); },
       options: [{ value: "In Progress", label: "Dalam Proses" }, { value: "Completed", label: "Selesai" }, { value: "Cancelled", label: "Dibatalkan" }] },
   ];
 
   // Fungsi mengambil seluruh data yang cocok dengan filter untuk ekspor (lintas halaman)
   const fetchExportData = async () => {
-    const res = await maintenanceApi.getMaintenances({
-      page: 1,
-      size: 10000,
+    const res = await fetchAllPages(maintenanceApi.getMaintenances, {
       component_id: filterComp || undefined,
       status: filterStatus || undefined,
       start_date: startDate || undefined,
       end_date: endDate || undefined,
       search: search || undefined,
       order_dir: sortOrder,
-    });
+    }, 10000);
     const allMaints = res?.data?.data || [];
     return allMaints.map((m, idx) => {
       const sns = m.items?.filter((it) => it.serial_number).map((it) => it.serial_number) || [];

@@ -10,6 +10,12 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import ComponentForm from "./ComponentForm";
 import { Boxes, Plus, Pencil, Trash2, Download, Upload, Loader2, HelpCircle, X } from "lucide-react";
 import { MONTHS } from "@/lib/constants";
+import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/utils";
+import ExportButton from "@/components/ui/ExportButton";
+import { fetchAllPages } from "@/lib/fetchAll";
+import { todayLocal } from "@/lib/formatters";
+import Thumbnail from "@/components/ui/Thumbnail";
 
 /**
  * Halaman daftar komponen inventaris.
@@ -65,6 +71,7 @@ export default function ComponentListPage() {
       queryClient.invalidateQueries({ queryKey: ["components"] });
       setDeleteTarget(null);
     },
+    onError: (err) => toast.error(getErrorMessage(err, "Gagal menghapus unit")),
   });
 
   // Column definitions
@@ -76,12 +83,8 @@ export default function ComponentListPage() {
       render: (row) => (
         <div className="flex items-center">
           {row.photo_url ? (
-            <img
-              src={row.photo_url}
-              alt={row.item_name}
-              className="h-10 w-10 rounded-md border border-gray-200 object-cover"
-              onError={(e) => { e.target.style.display = "none"; }}
-            />
+            <Thumbnail src={row.photo_url} alt={row.item_name}
+              className="h-10 w-10 rounded-md border border-gray-200 object-cover" />
           ) : (
             <div className="flex h-10 w-10 items-center justify-center rounded-md border border-gray-200 bg-gray-50 text-gray-400">
               <Boxes className="h-5 w-5" />
@@ -195,6 +198,46 @@ export default function ComponentListPage() {
         return { value: y, label: String(y) };
       }),
     },
+  ];
+
+  // Seluruh unit yang cocok dengan pencarian dan filter (semua halaman)
+  const fetchExportData = async () => {
+    const res = await fetchAllPages(inventoryApi.getComponents, {
+      search: search || undefined,
+      procurement_year: filterYear || undefined,
+      division: filterDivision || undefined,
+    });
+    return (res.data?.data || []).map((c, idx) => ({
+      no: idx + 1,
+      item_name: c.item_name,
+      brand: c.brand || "-",
+      model: c.model || "-",
+      division: c.division || "-",
+      available: c.available_quantity ?? 0,
+      total: c.total_quantity ?? 0,
+      procurement_month: c.procurement_month ? MONTHS[c.procurement_month - 1] : "-",
+      procurement_year: c.procurement_year || "-",
+      supplier: c.supplier || "-",
+      bmn_status: c.bmn_status || "-",
+      specifications: c.specifications || "-",
+      notes: c.notes || "-",
+    }));
+  };
+
+  const exportColumns = [
+    { key: "no", header: "No." },
+    { key: "item_name", header: "Nama Unit" },
+    { key: "brand", header: "Merek" },
+    { key: "model", header: "Model" },
+    { key: "division", header: "Divisi" },
+    { key: "available", header: "Tersedia" },
+    { key: "total", header: "Total" },
+    { key: "procurement_month", header: "Bulan Pengadaan" },
+    { key: "procurement_year", header: "Tahun Pengadaan" },
+    { key: "supplier", header: "Supplier" },
+    { key: "bmn_status", header: "Status BMN" },
+    { key: "specifications", header: "Spesifikasi" },
+    { key: "notes", header: "Catatan" },
   ];
 
   function openCreate() { setEditData(null); setFormOpen(true); }
@@ -311,7 +354,10 @@ export default function ComponentListPage() {
         </div>
       )}
 
-      <FilterBar filters={filters} />
+      <FilterBar filters={filters}>
+        <ExportButton fetchData={fetchExportData} columns={exportColumns}
+          filename={`Unit_Inventaris_BMKG_${todayLocal()}`} type="csv" />
+      </FilterBar>
 
       <DataTable
         columns={columns}
@@ -354,8 +400,9 @@ export default function ComponentListPage() {
                   <li>Field bertanda <b className="text-red-600">merah</b> = wajib diisi.</li>
                   <li>Divisi sudah disediakan dropdown.</li>
                   <li><b>Bulan Pengadaan</b> diisi angka 1-12 (sudah disediakan dropdown).</li>
-                  <li>Isi <b>Nomor Seri</b> setiap barang (jumlah harus = Jumlah Total). Biarkan kosong jika barang tidak memiliki SN: sistem akan mengisi <b>'-'</b> otomatis.</li>
-                  <li>Nomor seri <b>tidak boleh duplikat</b> (kecuali tanda '-' untuk barang tanpa SN).</li>
+                  <li><b>Pakai SN = Ya</b> (bawaan): isi <b>Nomor Seri</b> setiap barang, jumlahnya harus = Jumlah Total.</li>
+                  <li><b>Pakai SN = Tidak</b> (mis. kabel): kosongkan tabel Nomor Seri.</li>
+                  <li>Nomor seri <b>tidak boleh duplikat</b>.</li>
                 </ul>
               </div>
               <p className="text-xs text-gray-400">Sheet Unit_1 diisi contoh di Petunjuk. Download template untuk melihat langsung.</p>

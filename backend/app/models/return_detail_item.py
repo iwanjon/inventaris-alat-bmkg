@@ -17,8 +17,8 @@ class ReturnDetailItem(Base):
     condition = Column(String(50), nullable=False, comment="Kondisi: Good / Damaged")
     notes = Column(Text, nullable=True, comment="Catatan per barang")
 
-    return_detail = relationship("ReturnDetail", back_populates="return_detail_items", lazy="selectin")
-    inventory_item = relationship("InventoryItem", back_populates="return_detail_items", lazy="selectin")
+    return_detail = relationship("ReturnDetail", back_populates="return_detail_items", lazy="select")
+    inventory_item = relationship("InventoryItem", back_populates="return_detail_items", lazy="select")
 
     def __repr__(self):
         return f"<ReturnDetailItem(id={self.id}, item={self.inventory_item_id}, cond='{self.condition}')>"

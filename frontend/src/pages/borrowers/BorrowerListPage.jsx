@@ -10,6 +10,8 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import BorrowerForm from "./BorrowerForm";
 import { truncateText } from "@/lib/formatters";
 import { Plus, Pencil, Trash2, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/utils";
 
 /**
  * Halaman daftar peminjam.
@@ -47,6 +49,7 @@ export default function BorrowerListPage() {
       queryClient.invalidateQueries({ queryKey: ["borrowers"] });
       setSelectedIds([]);
     },
+    onError: (err) => toast.error(getErrorMessage(err, "Gagal menghapus peminjam")),
   });
 
   function toggleSelectAll() {

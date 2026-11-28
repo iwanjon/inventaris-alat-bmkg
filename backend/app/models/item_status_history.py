@@ -22,15 +22,15 @@ class ItemStatusHistory(Base):
     notes = Column(Text, nullable=True)
     created_at = Column(DateTime, server_default=func.now())
 
-    inventory_item = relationship("InventoryItem", back_populates="status_history", lazy="selectin")
-    inventory_component = relationship("InventoryComponent", lazy="selectin")
-    from_status = relationship("InventoryStatus", foreign_keys=[from_status_id], lazy="selectin")
-    to_status = relationship("InventoryStatus", foreign_keys=[to_status_id], lazy="selectin")
-    return_record = relationship("Return", lazy="selectin")
-    borrow_transaction = relationship("BorrowTransaction", lazy="selectin")
-    maintenance = relationship("Maintenance", lazy="selectin")
-    handover = relationship("Handover", lazy="selectin")
-    user = relationship("User", lazy="selectin")
+    inventory_item = relationship("InventoryItem", back_populates="status_history", lazy="select")
+    inventory_component = relationship("InventoryComponent", lazy="select")
+    from_status = relationship("InventoryStatus", foreign_keys=[from_status_id], lazy="select")
+    to_status = relationship("InventoryStatus", foreign_keys=[to_status_id], lazy="select")
+    return_record = relationship("Return", lazy="select")
+    borrow_transaction = relationship("BorrowTransaction", lazy="select")
+    maintenance = relationship("Maintenance", lazy="select")
+    handover = relationship("Handover", lazy="select")
+    user = relationship("User", lazy="select")
 
     def __repr__(self):
         return f"<ItemStatusHistory(id={self.id}, item={self.inventory_item_id}, {self.source})>"

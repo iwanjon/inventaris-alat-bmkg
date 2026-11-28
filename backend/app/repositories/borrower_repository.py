@@ -24,17 +24,19 @@ class BorrowerRepository(BaseRepository[Borrower]):
             db.query(Borrower)
         ).offset(skip).limit(limit).all()
 
-    def search_by_name(self, db: Session, name: str, *, skip: int = 0, limit: int = 100) -> list[Borrower]:
-        return self._exclude_deleted(
-            db.query(Borrower)
-            .filter(Borrower.borrower_name.ilike(f"%{name}%"))
-        ).offset(skip).limit(limit).all()
+    def get_page(
+        self, db: Session, *, search: str | None = None, borrower_type: str | None = None,
+        skip: int = 0, limit: int = 100,
+    ) -> tuple[list[Borrower], int]:
+        """Satu halaman peminjam beserta jumlah total; keduanya dihitung database."""
+        query = self._exclude_deleted(db.query(Borrower))
+        if search:
+            query = query.filter(Borrower.borrower_name.ilike(f"%{search}%"))
+        if borrower_type:
+            query = query.filter(Borrower.borrower_type == borrower_type)
 
-    def get_by_type(self, db: Session, borrower_type: str, *, skip: int = 0, limit: int = 100) -> list[Borrower]:
-        return self._exclude_deleted(
-            db.query(Borrower)
-            .filter(Borrower.borrower_type == borrower_type)
-        ).offset(skip).limit(limit).all()
+        total = query.with_entities(func.count(Borrower.id)).scalar() or 0
+        return query.order_by(Borrower.id).offset(skip).limit(limit).all(), total
 
     def count(self, db: Session) -> int:
         return self._exclude_deleted(

@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from app.api.v1.responses import success
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin_user, get_current_user
 from app.models.user import User
@@ -16,13 +17,9 @@ def list_extensions(
     borrow_id: int,
     db: Session = Depends(get_db),
 ):
-    """Daftar riwayat perpanjangan untuk satu transaksi — public read."""
-    service = BorrowExtensionService()
-    exts = service.get_extensions_by_borrow(db, borrow_id)
-    return {
-        "status": "success", "message": "Daftar perpanjangan berhasil diambil",
-        "data": [e.model_dump() for e in exts],
-    }
+    """Daftar riwayat perpanjangan untuk satu transaksi — wajib login."""
+    exts = BorrowExtensionService().get_extensions_by_borrow(db, borrow_id)
+    return success("Daftar perpanjangan berhasil diambil", [e.model_dump() for e in exts])
 
 
 @router.post("/{borrow_id}/extensions", status_code=201)
@@ -33,9 +30,8 @@ def request_extension(
     current_user: User = Depends(get_current_user),
 ):
     """Ajukan perpanjangan peminjaman — user/admin login."""
-    service = BorrowExtensionService()
-    ext = service.request_extension(db, borrow_id, data, current_user)
-    return {"status": "success", "message": "Perpanjangan berhasil diajukan", "data": ext.model_dump()}
+    ext = BorrowExtensionService().request_extension(db, borrow_id, data, current_user)
+    return success("Perpanjangan berhasil diajukan", ext.model_dump())
 
 
 @router.put("/{borrow_id}/extensions/{extension_id}/approve")
@@ -46,9 +42,8 @@ def approve_extension(
     current_user: User = Depends(get_current_admin_user),
 ):
     """Setujui perpanjangan — Admin only."""
-    service = BorrowExtensionService()
-    ext = service.approve_extension(db, borrow_id, extension_id, current_user)
-    return {"status": "success", "message": "Perpanjangan disetujui", "data": ext.model_dump()}
+    ext = BorrowExtensionService().approve_extension(db, borrow_id, extension_id, current_user)
+    return success("Perpanjangan disetujui", ext.model_dump())
 
 
 @router.put("/{borrow_id}/extensions/{extension_id}/reject")
@@ -59,6 +54,5 @@ def reject_extension(
     current_user: User = Depends(get_current_admin_user),
 ):
     """Tolak perpanjangan — Admin only."""
-    service = BorrowExtensionService()
-    ext = service.reject_extension(db, borrow_id, extension_id, current_user)
-    return {"status": "success", "message": "Perpanjangan ditolak", "data": ext.model_dump()}
+    ext = BorrowExtensionService().reject_extension(db, borrow_id, extension_id, current_user)
+    return success("Perpanjangan ditolak", ext.model_dump())

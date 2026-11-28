@@ -2,10 +2,28 @@
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.constants import BorrowStatus, ItemStatusId
 from app.models.borrow_detail import BorrowDetail
 from app.models.borrow_transaction import BorrowTransaction
 from app.models.inventory_component import InventoryComponent
+from app.models.inventory_item import InventoryItem
 from app.repositories.base import BaseRepository
+
+
+def _apply_filters(query, *, search, procurement_year, division):
+    """Filter yang sama untuk query data dan query hitung total."""
+    query = query.filter(InventoryComponent.deleted_at.is_(None))
+    if search:
+        query = query.filter(
+            InventoryComponent.item_name.ilike(f"%{search}%") |
+            InventoryComponent.brand.ilike(f"%{search}%") |
+            InventoryComponent.serial_number.ilike(f"%{search}%")
+        )
+    if procurement_year is not None:
+        query = query.filter(InventoryComponent.procurement_year == procurement_year)
+    if division is not None:
+        query = query.filter(InventoryComponent.division == division)
+    return query
 
 
 class InventoryComponentRepository(BaseRepository[InventoryComponent]):
@@ -19,18 +37,10 @@ class InventoryComponentRepository(BaseRepository[InventoryComponent]):
         division: str | None = None,
         skip: int = 0, limit: int = 100,
     ) -> list[InventoryComponent]:
-        query = db.query(InventoryComponent)
-        query = query.filter(InventoryComponent.deleted_at.is_(None))
-        if search:
-            query = query.filter(
-                InventoryComponent.item_name.ilike(f"%{search}%") |
-                InventoryComponent.brand.ilike(f"%{search}%") |
-                InventoryComponent.serial_number.ilike(f"%{search}%")
-            )
-        if procurement_year is not None:
-            query = query.filter(InventoryComponent.procurement_year == procurement_year)
-        if division is not None:
-            query = query.filter(InventoryComponent.division == division)
+        query = _apply_filters(
+            db.query(InventoryComponent),
+            search=search, procurement_year=procurement_year, division=division,
+        )
         return query.order_by(InventoryComponent.id.desc()).offset(skip).limit(limit).all()
 
     def count_filtered(
@@ -39,28 +49,19 @@ class InventoryComponentRepository(BaseRepository[InventoryComponent]):
         procurement_year: int | None = None,
         division: str | None = None,
     ) -> int:
-        query = db.query(func.count(InventoryComponent.id))
-        query = query.filter(InventoryComponent.deleted_at.is_(None))
-        if search:
-            query = query.filter(
-                InventoryComponent.item_name.ilike(f"%{search}%") |
-                InventoryComponent.brand.ilike(f"%{search}%") |
-                InventoryComponent.serial_number.ilike(f"%{search}%")
-            )
-        if procurement_year is not None:
-            query = query.filter(InventoryComponent.procurement_year == procurement_year)
-        if division is not None:
-            query = query.filter(InventoryComponent.division == division)
+        query = _apply_filters(
+            db.query(func.count(InventoryComponent.id)),
+            search=search, procurement_year=procurement_year, division=division,
+        )
         return query.scalar() or 0
 
     def get_available_quantity(self, db: Session, component_id: int) -> int:
-        """Hitung stok tersedia dari tabel inventory_items — status Available = status_id 1."""
-        from app.models.inventory_item import InventoryItem
+        """Hitung stok tersedia dari tabel inventory_items (status Available)."""
         return (
             db.query(func.count(InventoryItem.id))
             .filter(
                 InventoryItem.inventory_component_id == component_id,
-                InventoryItem.status_id == 1,  # Available
+                InventoryItem.status_id == ItemStatusId.AVAILABLE,
             )
             .scalar() or 0
         )
@@ -72,7 +73,7 @@ class InventoryComponentRepository(BaseRepository[InventoryComponent]):
             .join(BorrowTransaction, BorrowDetail.borrow_id == BorrowTransaction.id)
             .filter(
                 BorrowDetail.inventory_component_id == component_id,
-                BorrowTransaction.status == "Borrowed",
+                BorrowTransaction.status == BorrowStatus.BORROWED,
             )
             .scalar()
         )

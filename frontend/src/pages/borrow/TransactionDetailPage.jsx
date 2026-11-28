@@ -7,9 +7,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import PageHeader from "@/components/ui/PageHeader";
 import StatusBadge from "@/components/ui/StatusBadge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { formatDate } from "@/lib/formatters";
+import { snLabel, formatDate } from "@/lib/formatters";
 import { toast } from "sonner";
 import { ArrowLeft, User, Calendar, FileDown, FileUp, Check, X, Ban, Loader2, Clock, Mail } from "lucide-react";
+import Incremental from "@/components/ui/Incremental";
 
 /**
  * Detail transaksi peminjaman + rincian komponen + dokumen tanda tangan.
@@ -460,11 +461,18 @@ export default function TransactionDetailPage() {
                     <td className="px-4 py-3">
                       {selectedSns.length > 0 ? (
                         <div className="flex flex-wrap gap-1">
-                          {selectedSns.map((it) => (
-                            <span key={it.id} className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-xs text-blue-700">
-                              {it.serial_number || `#${it.id}`}
-                            </span>
-                          ))}
+                          <Incremental items={selectedSns}>
+                            {(visible, more) => (
+                              <>
+                                {visible.map((it) => (
+                                  <span key={it.id} className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-xs text-blue-700">
+                                    {snLabel(it.serial_number, it.id)}
+                                  </span>
+                                ))}
+                                {more}
+                              </>
+                            )}
+                          </Incremental>
                         </div>
                       ) : (
                         <span className="text-xs text-gray-400">-</span>

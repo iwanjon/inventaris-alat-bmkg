@@ -3,6 +3,26 @@ import { id } from "date-fns/locale";
 import { DATE_FORMAT, DATETIME_FORMAT } from "./constants";
 
 /**
+ * Tanggal hari ini menurut jam komputer pengguna, format "yyyy-MM-dd" untuk
+ * input tanggal. (toISOString() memakai UTC sehingga sebelum 07:00 WIB
+ * hasilnya tanggal kemarin.)
+ * @returns {string}
+ */
+export function todayLocal() {
+  return format(new Date(), "yyyy-MM-dd");
+}
+
+/**
+ * Nama satu barang: nomor serinya, atau "Tanpa SN #id" bila tidak punya.
+ * @param {string|null} serialNumber
+ * @param {number} id - ID barang
+ * @returns {string}
+ */
+export function snLabel(serialNumber, id) {
+  return serialNumber || `Tanpa SN #${id}`;
+}
+
+/**
  * Format tanggal ISO string menjadi format Indonesia.
  * @param {string|Date} dateStr - Tanggal ISO (contoh: "2026-07-14T09:30:00") atau objek Date
  * @returns {string} Tanggal terformat, contoh: "14 Juli 2026"

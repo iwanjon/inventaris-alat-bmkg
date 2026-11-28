@@ -22,13 +22,11 @@ export const authApi = {
   getMe: () => api.get("/auth/me"),
 
   /**
-   * Memperbarui token akses menggunakan refresh token.
-   * Endpoint: POST /auth/refresh
-   * @param {string} refreshToken - Refresh token yang masih valid
-   * @returns {Promise} Response berisi access_token baru
+   * Cabut refresh token di server saat keluar.
+   * Endpoint: POST /auth/logout
+   * @param {string} refreshToken
    */
-  refreshToken: (refreshToken) =>
-    api.post("/auth/refresh", { refresh_token: refreshToken }),
+  logout: (refreshToken) => api.post("/auth/logout", { refresh_token: refreshToken }),
 
   /**
    * Verifikasi password user yang sedang login (untuk konfirmasi aksi berbahaya).

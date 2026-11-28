@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { authApi } from "@/api/auth";
+import { clearSession, refreshSession } from "@/api/axios";
 
 /**
  * Context untuk autentikasi.
@@ -47,21 +48,14 @@ export function AuthProvider({ children }) {
    * Return true jika sukses, false jika gagal.
    */
   const refresh = useCallback(async () => {
-    const refreshToken = sessionStorage.getItem("refresh_token");
-    if (!refreshToken) return false;
+    if (!sessionStorage.getItem("refresh_token")) return false;
     try {
-      const res = await authApi.refreshToken(refreshToken);
-      const { access_token, refresh_token, user: userData } = res.data;
-      sessionStorage.setItem("access_token", access_token);
-      sessionStorage.setItem("refresh_token", refresh_token);
-      sessionStorage.setItem("user", JSON.stringify(userData));
+      const { user: userData } = await refreshSession();
       setUser(userData);
       return true;
     } catch {
       // Refresh gagal — logout
-      sessionStorage.removeItem("access_token");
-      sessionStorage.removeItem("refresh_token");
-      sessionStorage.removeItem("user");
+      clearSession();
       setUser(null);
       return false;
     }
@@ -71,9 +65,12 @@ export function AuthProvider({ children }) {
    * Logout — menghapus token dan user dari sessionStorage + state.
    */
   const logout = useCallback(() => {
-    sessionStorage.removeItem("access_token");
-    sessionStorage.removeItem("refresh_token");
-    sessionStorage.removeItem("user");
+    const refreshToken = sessionStorage.getItem("refresh_token");
+    if (refreshToken) {
+      // Tampilan tidak menunggu; jika server tak terjangkau, sesi di browser tetap dihapus
+      authApi.logout(refreshToken).catch(() => {});
+    }
+    clearSession();
     setUser(null);
     queryClient.clear(); // hapus semua cache query dari sesi sebelumnya
   }, [queryClient]);

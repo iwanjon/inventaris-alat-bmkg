@@ -23,11 +23,12 @@ class BorrowTransaction(Base):
     purpose = Column(Text, nullable=True, comment="Tujuan peminjaman")
     created_at = Column(DateTime, server_default=func.now())
 
-    borrower = relationship("Borrower", back_populates="borrow_transactions", lazy="selectin")
-    officer = relationship("Officer", back_populates="borrow_transactions", lazy="selectin")
-    borrow_details = relationship("BorrowDetail", back_populates="borrow_transaction", lazy="selectin")
-    return_ = relationship("Return", back_populates="borrow_transaction", uselist=False, lazy="selectin")
-    extensions = relationship("BorrowExtension", back_populates="borrow_transaction", lazy="selectin")
+    borrower = relationship("Borrower", back_populates="borrow_transactions", lazy="select")
+    officer = relationship("Officer", back_populates="borrow_transactions", lazy="select")
+    borrow_details = relationship("BorrowDetail", back_populates="borrow_transaction", lazy="select")
+    # Bisa lebih dari satu: pengembalian yang ditolak tetap disimpan sebagai riwayat
+    returns = relationship("Return", back_populates="borrow_transaction", lazy="select")
+    extensions = relationship("BorrowExtension", back_populates="borrow_transaction", lazy="select")
 
 
     def __repr__(self):

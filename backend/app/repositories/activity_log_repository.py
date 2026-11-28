@@ -1,6 +1,6 @@
 """ActivityLogRepository — query read-only untuk activity_logs."""
-from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
 
 from app.models.activity_log import ActivityLog
 from app.models.user import User
@@ -28,13 +28,14 @@ class ActivityLogRepository(BaseRepository[ActivityLog]):
             query = query.filter(ActivityLog.created_at <= end_date)
         if search and search.strip():
             s = f"%{search.strip()}%"
-            query = query.outerjoin(User, ActivityLog.user_id == User.id).filter(
+            # User yang cocok dicari lewat subquery, bukan JOIN ke seluruh log
+            matching_users = select(User.id).where(or_(User.full_name.ilike(s), User.username.ilike(s)))
+            query = query.filter(
                 or_(
                     ActivityLog.activity.ilike(s),
                     ActivityLog.reference_table.ilike(s),
                     ActivityLog.ip_address.ilike(s),
-                    User.full_name.ilike(s),
-                    User.username.ilike(s),
+                    ActivityLog.user_id.in_(matching_users),
                 )
             )
         return query
@@ -46,7 +47,9 @@ class ActivityLogRepository(BaseRepository[ActivityLog]):
         search: str | None = None,
         skip: int = 0, limit: int = 100,
     ) -> list[ActivityLog]:
-        query = db.query(ActivityLog)
+        # Nama user ditampilkan di tiap baris: ambil sekaligus dengan query terpisah.
+        # JOIN membuat MySQL membaca dan mengurutkan seluruh tabel log.
+        query = db.query(ActivityLog).options(selectinload(ActivityLog.user))
         query = self._apply_filters(query, user_id=user_id, start_date=start_date, end_date=end_date, search=search)
         return query.order_by(ActivityLog.id.desc()).offset(skip).limit(limit).all()
 

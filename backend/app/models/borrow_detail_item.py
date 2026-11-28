@@ -16,8 +16,8 @@ class BorrowDetailItem(Base):
     inventory_item_id = Column(BigInteger, ForeignKey("inventory_items.id", ondelete="RESTRICT"), nullable=False)
     created_at = Column(DateTime, server_default=func.now())
 
-    borrow_detail = relationship("BorrowDetail", back_populates="borrow_detail_items", lazy="selectin")
-    inventory_item = relationship("InventoryItem", back_populates="borrow_detail_items", lazy="selectin")
+    borrow_detail = relationship("BorrowDetail", back_populates="borrow_detail_items", lazy="select")
+    inventory_item = relationship("InventoryItem", back_populates="borrow_detail_items", lazy="select")
 
     def __repr__(self):
         return f"<BorrowDetailItem(id={self.id}, detail={self.borrow_detail_id}, item={self.inventory_item_id})>"

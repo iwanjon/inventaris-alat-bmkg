@@ -18,9 +18,9 @@ class Maintenance(Base):
     description = Column(Text)
     status = Column(String(50), nullable=False)
 
-    inventory_component = relationship("InventoryComponent", back_populates="maintenance_records", lazy="selectin")
-    officer = relationship("Officer", lazy="selectin")
-    maintenance_items = relationship("MaintenanceItem", back_populates="maintenance", lazy="selectin", cascade="all, delete-orphan")
+    inventory_component = relationship("InventoryComponent", back_populates="maintenance_records", lazy="select")
+    officer = relationship("Officer", lazy="select")
+    maintenance_items = relationship("MaintenanceItem", back_populates="maintenance", lazy="select", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<Maintenance(id={self.id}, status='{self.status}')>"

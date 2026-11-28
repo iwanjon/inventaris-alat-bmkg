@@ -18,7 +18,7 @@ class Upt(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     # Relasi ke pelimpahan
-    handovers = relationship("Handover", back_populates="upt", lazy="selectin")
+    handovers = relationship("Handover", back_populates="upt", lazy="select")
 
     def __repr__(self):
         return f"<Upt(id={self.id}, name='{self.name}')>"

@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { borrowersApi } from "@/api/borrowers";
 import { useEffect } from "react";
+import { getErrorMessage } from "@/lib/utils";
 
 const borrowerSchema = z.object({
   borrower_type: z.enum(["Internal", "External"], { required_error: "Tipe wajib dipilih" }),
@@ -122,7 +123,7 @@ export default function BorrowerForm({ open, onClose, editData, onSuccess }) {
         </div>
 
         {mutation.isError && (
-          <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{mutation.error?.response?.data?.message || "Gagal menyimpan"}</div>
+          <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{getErrorMessage(mutation.error, "Gagal menyimpan")}</div>
         )}
 
         <div className="flex justify-end gap-3 pt-2">

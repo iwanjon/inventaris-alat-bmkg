@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { officersApi } from "@/api/officers";
 import { useEffect } from "react";
+import { getErrorMessage } from "@/lib/utils";
 
 const officerSchema = z.object({
   officer_name: z.string().min(1, "Nama wajib diisi").max(100, "Maksimal 100 karakter"),
@@ -204,7 +205,7 @@ export default function OfficerForm({ open, onClose, editData, onSuccess }) {
 
         {mutation.isError && (
           <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
-            {mutation.error?.response?.data?.message || "Gagal menyimpan"}
+            {getErrorMessage(mutation.error, "Gagal menyimpan")}
           </div>
         )}
 

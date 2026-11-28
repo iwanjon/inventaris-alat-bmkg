@@ -60,7 +60,7 @@ export const inventoryApi = {
   deleteItem: (itemId) => api.delete(`/inventory/items/${itemId}`),
 
   /** Riwayat perubahan status item. */
-  getItemHistory: (itemId) => api.get(`/inventory/items/${itemId}/history`),
+  getItemHistory: (itemId, params) => api.get(`/inventory/items/${itemId}/history`, { params }),
 
   // ═══════════ Template & Import ═══════════
 

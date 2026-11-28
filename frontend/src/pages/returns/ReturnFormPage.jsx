@@ -3,17 +3,20 @@ import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { returnsApi } from "@/api/returns";
 import { borrowApi } from "@/api/borrow";
-import { officersApi } from "@/api/officers";
 import { uploadPhoto } from "@/api/upload";
 import PageHeader from "@/components/ui/PageHeader";
 import { ArrowLeft, Loader2, Camera, X, FileDown, FileUp } from "lucide-react";
+import { snLabel, todayLocal } from "@/lib/formatters";
+import SearchSelect from "@/components/ui/SearchSelect";
+import Incremental from "@/components/ui/Incremental";
+import { activeBorrowSource, officerSource } from "@/lib/selectSources";
 
 export default function ReturnFormPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
   const [borrowId, setBorrowId] = useState("");
-  const [returnDate, setReturnDate] = useState(new Date().toISOString().split("T")[0]);
+  const [returnDate, setReturnDate] = useState(todayLocal());
   const [officerId, setOfficerId] = useState("");
   const [details, setDetails] = useState([]);
   // details: [{ inventory_component_id, item_name, items: [{inventory_item_id, serial_number, condition, notes}] }]
@@ -23,21 +26,6 @@ export default function ReturnFormPage() {
   const [photoUrl, setPhotoUrl] = useState("");
   const [uploading, setUploading] = useState(false);
   const [lateReason, setLateReason] = useState("");
-
-  // Fetch borrowed transactions
-  const { data: txRes } = useQuery({
-    queryKey: ["transactions", "active"],
-    queryFn: () => borrowApi.getTransactions({ size: 100, status: "Borrowed" }),
-  });
-  const activeTxs = txRes?.data?.data || [];
-
-  // Fetch officers
-  const { data: officersRes } = useQuery({
-    queryKey: ["officers", "active"],
-    queryFn: () => officersApi.getOfficers({ size: 100, is_active: true }),
-    staleTime: 2 * 60_000,
-  });
-  const officers = officersRes?.data?.data || [];
 
   // Fetch selected transaction detail
   const { data: detailRes } = useQuery({
@@ -63,7 +51,7 @@ export default function ReturnFormPage() {
       for (const d of selectedTx.details) {
         const items = (d.selected_items || []).map((it) => ({
           inventory_item_id: it.id,
-          serial_number: it.serial_number || `#${it.id}`,
+          serial_number: snLabel(it.serial_number, it.id),
           condition: "Good",
           notes: "",
         }));
@@ -152,7 +140,7 @@ export default function ReturnFormPage() {
     if (damagedWithoutNotes.length > 0) {
       return setServerError(
         `Catatan kerusakan wajib diisi untuk barang ${damagedWithoutNotes
-          .map((it) => it.serial_number || `#${it.inventory_item_id}`)
+          .map((it) => snLabel(it.serial_number, it.inventory_item_id))
           .join(", ")}`
       );
     }
@@ -182,28 +170,16 @@ export default function ReturnFormPage() {
         {/* Step 1: Pilih transaksi */}
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <h3 className="mb-3 text-sm font-semibold text-gray-700">1. Pilih Transaksi Peminjaman</h3>
-          <select value={borrowId} onChange={(e) => handleSelectTx(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 sm:w-[480px]">
-            <option value="">Pilih transaksi (status Dipinjam)...</option>
-            {activeTxs.map((tx) => (
-              <option key={tx.id} value={tx.id}>
-                {tx.transaction_number || `#${tx.id}`} - {tx.borrower?.borrower_name || "-"} - {formatDateLocal(tx.borrow_date)}
-              </option>
-            ))}
-          </select>
+          <SearchSelect source={activeBorrowSource} value={borrowId} onChange={handleSelectTx}
+            placeholder="Pilih transaksi (status Dipinjam)..." className="w-full sm:w-[480px]" />
 
         </div>
 
         {/* Petugas penerima */}
         <div className="rounded-lg border border-gray-200 bg-white p-4">
           <h3 className="mb-3 text-sm font-semibold text-gray-700">2. Petugas yang Menerima</h3>
-          <select value={officerId} onChange={(e) => setOfficerId(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400 sm:w-72">
-            <option value="">Pilih petugas (opsional)...</option>
-            {officers.map((o) => (
-              <option key={o.id} value={o.id}>{o.officer_name} {o.position ? `(${o.position})` : ""}</option>
-            ))}
-          </select>
+          <SearchSelect source={officerSource} value={officerId} onChange={setOfficerId}
+            placeholder="Pilih petugas (opsional)..." className="w-full sm:w-72" />
           <p className="mt-1 text-xs text-gray-400">Petugas yang menerima barang kembali dari peminjam</p>
         </div>
 
@@ -217,49 +193,56 @@ export default function ReturnFormPage() {
                   <p className="mb-2 text-sm font-medium text-slate-700">
                     {comp.item_name} · <span className="text-xs text-gray-400">{comp.items.length} SN</span>
                   </p>
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-gray-100 bg-gray-50 text-left">
-                        <th className="px-3 py-2 font-semibold text-gray-600">Nomor Seri</th>
-                        <th className="px-3 py-2 font-semibold text-gray-600">Kondisi</th>
-                        <th className="px-3 py-2 font-semibold text-gray-600">Catatan <span className="text-red-400 text-[10px]">* jika rusak</span></th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100">
-                      {comp.items.map((it, itemIdx) => (
-                        <tr key={it.inventory_item_id}>
-                          <td className="px-3 py-2">
-                            <span className="font-mono text-xs font-medium text-slate-800">{it.serial_number}</span>
-                          </td>
-                          <td className="px-3 py-2">
-                            <select
-                              value={it.condition}
-                              onChange={(e) => updateItemCondition(compIdx, itemIdx, "condition", e.target.value)}
-                              className={`rounded-md border px-2 py-1 text-sm outline-none focus:ring-1 ${
-                                it.condition === "Good" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-red-300 bg-red-50 text-red-700"
-                              }`}
-                            >
-                              <option value="Good">Baik</option>
-                              <option value="Damaged">Rusak</option>
-                            </select>
-                          </td>
-                          <td className="px-3 py-2">
-                            <input
-                              type="text"
-                              placeholder={it.condition === "Damaged" ? "Wajib diisi, jelaskan kerusakan" : "Opsional"}
-                              value={it.notes}
-                              onChange={(e) => updateItemCondition(compIdx, itemIdx, "notes", e.target.value)}
-                              className={`w-32 rounded-md border px-2 py-1 text-sm outline-none focus:ring-1 ${
-                                it.condition === "Damaged" && !it.notes.trim()
-                                  ? "border-red-300 bg-red-50 focus:ring-red-400"
-                                  : "border-gray-300 focus:ring-slate-400"
-                              }`}
-                            />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                  <Incremental items={comp.items}>
+                    {(visible, more) => (
+                      <>
+                        <table className="w-full text-sm">
+                          <thead>
+                            <tr className="border-b border-gray-100 bg-gray-50 text-left">
+                              <th className="px-3 py-2 font-semibold text-gray-600">Nomor Seri</th>
+                              <th className="px-3 py-2 font-semibold text-gray-600">Kondisi</th>
+                              <th className="px-3 py-2 font-semibold text-gray-600">Catatan <span className="text-red-400 text-[10px]">* jika rusak</span></th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-gray-100">
+                            {visible.map((it, itemIdx) => (
+                              <tr key={it.inventory_item_id}>
+                                <td className="px-3 py-2">
+                                  <span className="font-mono text-xs font-medium text-slate-800">{it.serial_number}</span>
+                                </td>
+                                <td className="px-3 py-2">
+                                  <select
+                                    value={it.condition}
+                                    onChange={(e) => updateItemCondition(compIdx, itemIdx, "condition", e.target.value)}
+                                    className={`rounded-md border px-2 py-1 text-sm outline-none focus:ring-1 ${
+                                      it.condition === "Good" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-red-300 bg-red-50 text-red-700"
+                                    }`}
+                                  >
+                                    <option value="Good">Baik</option>
+                                    <option value="Damaged">Rusak</option>
+                                  </select>
+                                </td>
+                                <td className="px-3 py-2">
+                                  <input
+                                    type="text"
+                                    placeholder={it.condition === "Damaged" ? "Wajib diisi, jelaskan kerusakan" : "Opsional"}
+                                    value={it.notes}
+                                    onChange={(e) => updateItemCondition(compIdx, itemIdx, "notes", e.target.value)}
+                                    className={`w-32 rounded-md border px-2 py-1 text-sm outline-none focus:ring-1 ${
+                                      it.condition === "Damaged" && !it.notes.trim()
+                                        ? "border-red-300 bg-red-50 focus:ring-red-400"
+                                        : "border-gray-300 focus:ring-slate-400"
+                                    }`}
+                                  />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {more}
+                      </>
+                    )}
+                  </Incremental>
                 </div>
               ))}
               <p className="mt-3 text-xs text-gray-500">Total: {totalItems} barang dikembalikan</p>

@@ -15,7 +15,7 @@ class RefreshToken(Base):
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, server_default=func.now())
 
-    user = relationship("User", lazy="selectin")
+    user = relationship("User", lazy="select")
 
     def __repr__(self):
         return f"<RefreshToken(id={self.id}, user_id={self.user_id})>"

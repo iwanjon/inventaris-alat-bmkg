@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { returnsApi } from "@/api/returns";
-import { officersApi } from "@/api/officers";
 import DataTable from "@/components/ui/DataTable";
 import ExportButton from "@/components/ui/ExportButton";
 import PageHeader from "@/components/ui/PageHeader";
@@ -12,6 +11,10 @@ import { formatDate } from "@/lib/formatters";
 import { STATUS_LABELS } from "@/lib/constants";
 import { RotateCcw, Eye, Clock, FileDown, FileUp, Trash2, Pencil, ArrowUp, ArrowDown } from "lucide-react";
 import DatePresetFilter from "@/components/ui/DatePresetFilter";
+import { fetchAllPages } from "@/lib/fetchAll";
+import { toast } from "sonner";
+import SearchSelect from "@/components/ui/SearchSelect";
+import { anyOfficerSource } from "@/lib/selectSources";
 
 export default function ReturnListPage() {
   const navigate = useNavigate();
@@ -42,15 +45,8 @@ export default function ReturnListPage() {
     keepPreviousData: true,
   });
 
-  const { data: officersRes } = useQuery({
-    queryKey: ["officers", "all"],
-    queryFn: () => officersApi.getOfficers({ size: 100 }),
-    staleTime: 2 * 60_000,
-  });
-
   const returns = data?.data?.data || [];
   const meta = data?.data?.meta;
-  const officers = officersRes?.data?.data || [];
 
   const displayedReturns = useMemo(() => {
     if (!returns || returns.length === 0) return [];
@@ -230,14 +226,12 @@ export default function ReturnListPage() {
 
   // Fungsi mengambil seluruh data yang cocok dengan filter untuk ekspor (lintas halaman)
   const fetchExportData = async () => {
-    const res = await returnsApi.getReturns({
-      page: 1,
-      size: 10000,
+    const res = await fetchAllPages(returnsApi.getReturns, {
       start_date: startDate || undefined,
       end_date: endDate || undefined,
       search: search || undefined,
       order_dir: sortOrder,
-    });
+    }, 10000);
     const allReturns = res?.data?.data || [];
     const rows = [];
     const spanKeys = ["no", "transaction_number", "borrow_transaction_number", "borrower_name", "received_by", "return_date", "status"];
@@ -390,13 +384,8 @@ export default function ReturnListPage() {
               </div>
               <div>
                 <label className="mb-1 block text-sm font-medium text-gray-700">Petugas Penerima</label>
-                <select value={editOfficer} onChange={(e) => setEditOfficer(e.target.value)}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-slate-400">
-                  <option value="">Pilih petugas...</option>
-                  {officers.map((o) => (
-                    <option key={o.id} value={o.id}>{o.officer_name}</option>
-                  ))}
-                </select>
+                <SearchSelect source={anyOfficerSource} value={editOfficer} onChange={setEditOfficer}
+                  placeholder="Pilih petugas..." />
               </div>
               {editMutation.isError && (
                 <p className="text-xs text-red-600">{editMutation.error?.response?.data?.detail || "Gagal memperbarui"}</p>

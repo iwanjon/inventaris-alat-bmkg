@@ -16,8 +16,8 @@ class HandoverItem(Base):
     inventory_item_id = Column(BigInteger, ForeignKey("inventory_items.id", ondelete="RESTRICT"), nullable=False)
     created_at = Column(DateTime, server_default=func.now())
 
-    handover = relationship("Handover", back_populates="items", lazy="selectin")
-    inventory_item = relationship("InventoryItem", lazy="selectin")
+    handover = relationship("Handover", back_populates="items", lazy="select")
+    inventory_item = relationship("InventoryItem", lazy="select")
 
     def __repr__(self):
         return f"<HandoverItem(id={self.id}, handover={self.handover_id}, item={self.inventory_item_id})>"

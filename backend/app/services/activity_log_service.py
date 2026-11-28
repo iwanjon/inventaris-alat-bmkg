@@ -4,6 +4,12 @@ from sqlalchemy.orm import Session
 from app.models.activity_log import ActivityLog
 
 
+
+def _fit(column, value: str | None) -> str | None:
+    """Potong teks sesuai panjang kolom (header dari browser bisa sangat panjang)."""
+    return value[:column.type.length] if value else value
+
+
 class ActivityLogService:
     def log(
         self, db: Session, *,
@@ -17,12 +23,12 @@ class ActivityLogService:
     ) -> ActivityLog:
         log_entry = ActivityLog(
             user_id=user_id,
-            activity=activity,
-            reference_table=reference_table,
+            activity=_fit(ActivityLog.activity, activity),
+            reference_table=_fit(ActivityLog.reference_table, reference_table),
             reference_id=reference_id,
-            reference_path=reference_path,
-            ip_address=ip_address,
-            user_agent=user_agent,
+            reference_path=_fit(ActivityLog.reference_path, reference_path),
+            ip_address=_fit(ActivityLog.ip_address, ip_address),
+            user_agent=_fit(ActivityLog.user_agent, user_agent),
             extra_data=extra_data,
         )
         db.add(log_entry)

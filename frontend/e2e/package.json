@@ -1,0 +1,11 @@
+{
+  "name": "inventaris-bmkg-ui-tests",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "eslint": "^9.0.0",
+    "eslint-plugin-react": "^7.0.0",
+    "globals": "^15.0.0",
+    "playwright-core": "^1.65.1"
+  }
+}

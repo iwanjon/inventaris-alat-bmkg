@@ -13,6 +13,7 @@ import { Plus, FileDown, FileUp, Eye, Trash2, Pencil, ArrowUp, ArrowDown } from 
 import { formatDate } from "@/lib/formatters";
 import { toast } from "sonner";
 import DatePresetFilter from "@/components/ui/DatePresetFilter";
+import { fetchAllPages } from "@/lib/fetchAll";
 
 const STATUS_OPTIONS = [
   { value: "Draft", label: "Draft" },
@@ -246,15 +247,13 @@ export default function HandoverListPage() {
 
   // Fungsi mengambil seluruh data yang cocok dengan filter untuk ekspor (lintas halaman)
   const fetchExportData = async () => {
-    const res = await handoversApi.getHandovers({
-      page: 1,
-      size: 10000,
+    const res = await fetchAllPages(handoversApi.getHandovers, {
       search: search || undefined,
       status: filterStatus || undefined,
       start_date: startDate || undefined,
       end_date: endDate || undefined,
       order_dir: sortOrder,
-    });
+    }, 10000);
     const allHandovers = res?.data?.data || [];
     const rows = [];
     const spanKeys = ["no", "transaction_number", "upt_receiver", "recipient_name", "recipient_nip", "officer_name", "handover_date", "status"];
@@ -264,8 +263,9 @@ export default function HandoverListPage() {
       const compGroups = {};
       items.forEach((it) => {
         const name = it.component_name || "-";
-        if (!compGroups[name]) compGroups[name] = [];
-        if (it.serial_number) compGroups[name].push(it.serial_number);
+        if (!compGroups[name]) compGroups[name] = { count: 0, serials: [] };
+        compGroups[name].count += 1;
+        if (it.serial_number) compGroups[name].serials.push(it.serial_number);
       });
       const compNames = Object.keys(compGroups);
       const txNum = h.transaction_number || `#${h.id}`;
@@ -278,8 +278,8 @@ export default function HandoverListPage() {
 
       if (compNames.length <= 1) {
         const name = compNames[0] || "-";
-        const sns = compNames.length > 0 ? compGroups[name] : [];
-        const count = compNames.length > 0 ? (compGroups[name].length || 1) : (h.items_count || items.length);
+        const sns = compNames.length > 0 ? compGroups[name].serials : [];
+        const count = compNames.length > 0 ? compGroups[name].count : (h.items_count || items.length);
         rows.push({
           no: idx + 1,
           transaction_number: txNum,
@@ -295,8 +295,7 @@ export default function HandoverListPage() {
         });
       } else {
         compNames.forEach((name, cIdx) => {
-          const sns = compGroups[name];
-          const count = sns.length || 1;
+          const { serials: sns, count } = compGroups[name];
           const snStr = sns.length > 0 ? sns.join(", ") : "-";
 
           if (cIdx === 0) {

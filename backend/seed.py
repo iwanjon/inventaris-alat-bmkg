@@ -2,52 +2,76 @@
 Seeder script — mengisi data awal ke database inventaris_bmkg.
 Jalankan: python seed.py
 """
-import sys
+import json
 import os
+import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 
+from app.core.constants import ADMIN_ROLE, ItemStatus, ItemStatusId
 from app.core.database import SessionLocal
 from app.core.security import hash_password
-from app.models.role import Role
-from app.models.user import User
 from app.models.inventory_status import InventoryStatus
+from app.models.role import Role
+from app.models.upt import Upt
+from app.models.user import User
+
+UPT_DATA_PATH = os.path.join(os.path.dirname(__file__), "bmkg_upts.json")
+
+ROLES = [
+    {"id": 1, "role_name": ADMIN_ROLE},
+]
+
+INVENTORY_STATUSES = [
+    {"id": ItemStatusId.AVAILABLE, "status_name": ItemStatus.AVAILABLE},
+    {"id": ItemStatusId.BORROWED, "status_name": ItemStatus.BORROWED},
+    {"id": ItemStatusId.MAINTENANCE, "status_name": ItemStatus.MAINTENANCE},
+    {"id": ItemStatusId.BROKEN, "status_name": ItemStatus.BROKEN},
+    {"id": ItemStatusId.DELETED, "status_name": ItemStatus.DELETED},
+    {"id": ItemStatusId.TRANSFERRED, "status_name": ItemStatus.TRANSFERRED},
+    {"id": ItemStatusId.ON_HOLD, "status_name": ItemStatus.ON_HOLD},
+]
+
+# Dipakai hanya jika bmkg_upts.json tidak ada
+SAMPLE_UPTS = [
+    {
+        "name": "Stasiun Geofisika Bandung",
+        "address": "Jl. Cemara No. 66, Pasteur, Kec. Sukajadi, Kota Bandung, Jawa Barat 40161",
+        "phone": "(022) 2038794",
+    },
+    {
+        "name": "Balai Besar MKG Wilayah II Tangerang Selatan",
+        "address": "Jl. Meteorologi No. 5, Pondok Betung, Pondok Aren, Tangerang Selatan, Banten 15221",
+        "phone": "(021) 73691621",
+    },
+    {
+        "name": "Stasiun Klimatologi Jawa Barat",
+        "address": "Jl. Raya Dramaga KM 8, Babakan, Kec. Dramaga, Kabupaten Bogor, Jawa Barat 16680",
+        "phone": "(0251) 8622144",
+    },
+]
+
+
+def _seed_by_id(db, model, rows: list[dict], name_field: str, label: str) -> None:
+    """Tambahkan baris master data yang ID-nya belum ada."""
+    for data in rows:
+        existing = db.query(model).filter(model.id == data["id"]).first()
+        if not existing:
+            db.add(model(**data))
+            print(f"  + {label}: {data[name_field]}")
+        else:
+            print(f"  = {label}: {data[name_field]} (already exists)")
+    db.commit()
 
 
 def seed_roles(db):
     """Insert default roles: Admin only."""
-    roles_data = [
-        {"id": 1, "role_name": "Admin"},
-    ]
-    for data in roles_data:
-        existing = db.query(Role).filter(Role.id == data["id"]).first()
-        if not existing:
-            db.add(Role(**data))
-            print(f"  + Role: {data['role_name']}")
-        else:
-            print(f"  = Role: {data['role_name']} (already exists)")
-    db.commit()
+    _seed_by_id(db, Role, ROLES, "role_name", "Role")
 
 
 def seed_inventory_statuses(db):
     """Insert default inventory statuses."""
-    statuses_data = [
-        {"id": 1, "status_name": "Available"},
-        {"id": 2, "status_name": "Borrowed"},
-        {"id": 3, "status_name": "Maintenance"},
-        {"id": 4, "status_name": "Broken"},
-        {"id": 5, "status_name": "Deleted"},
-        {"id": 6, "status_name": "Transferred"},
-        {"id": 7, "status_name": "On Hold"},
-    ]
-    for data in statuses_data:
-        existing = db.query(InventoryStatus).filter(InventoryStatus.id == data["id"]).first()
-        if not existing:
-            db.add(InventoryStatus(**data))
-            print(f"  + Status: {data['status_name']}")
-        else:
-            print(f"  = Status: {data['status_name']} (already exists)")
-    db.commit()
+    _seed_by_id(db, InventoryStatus, INVENTORY_STATUSES, "status_name", "Status")
 
 
 def seed_admin_user(db):
@@ -68,52 +92,34 @@ def seed_admin_user(db):
         print(f"  = User: admin (already exists)")
 
 
-from app.models.upt import Upt
+def _upt_exists(db, name: str) -> bool:
+    return db.query(Upt).filter(Upt.name == name).first() is not None
+
+
+def _seed_upts_from_file(db) -> None:
+    with open(UPT_DATA_PATH, "r", encoding="utf-8") as f:
+        upts_data = json.load(f)
+    for data in upts_data:
+        if not _upt_exists(db, data["name"]):
+            db.add(Upt(
+                name=data["name"][:150],
+                address=data.get("address"),
+                phone=data.get("phone")[:50] if data.get("phone") else None,
+            ))
+    db.commit()
+    total_upts = db.query(Upt).filter(Upt.deleted_at.is_(None)).count()
+    print(f"  + Seeded {total_upts} UPTs from bmkg_upts.json")
 
 
 def seed_upts(db):
     """Insert seluruh 191 UPT BMKG se-Indonesia dari file bmkg_upts.json.
     Jika file tidak ada, fallback memasukkan 3 sample UPT."""
-    import json
-    import os
-
-    json_path = os.path.join(os.path.dirname(__file__), "bmkg_upts.json")
-    if os.path.exists(json_path):
-        with open(json_path, "r", encoding="utf-8") as f:
-            upts_data = json.load(f)
-        for data in upts_data:
-            existing = db.query(Upt).filter(Upt.name == data["name"]).first()
-            if not existing:
-                db.add(Upt(
-                    name=data["name"][:150],
-                    address=data.get("address"),
-                    phone=data.get("phone")[:50] if data.get("phone") else None,
-                ))
-        db.commit()
-        total_upts = db.query(Upt).filter(Upt.deleted_at.is_(None)).count()
-        print(f"  + Seeded {total_upts} UPTs from bmkg_upts.json")
+    if os.path.exists(UPT_DATA_PATH):
+        _seed_upts_from_file(db)
         return
 
-    sample_upts = [
-        {
-            "name": "Stasiun Geofisika Bandung",
-            "address": "Jl. Cemara No. 66, Pasteur, Kec. Sukajadi, Kota Bandung, Jawa Barat 40161",
-            "phone": "(022) 2038794",
-        },
-        {
-            "name": "Balai Besar MKG Wilayah II Tangerang Selatan",
-            "address": "Jl. Meteorologi No. 5, Pondok Betung, Pondok Aren, Tangerang Selatan, Banten 15221",
-            "phone": "(021) 73691621",
-        },
-        {
-            "name": "Stasiun Klimatologi Jawa Barat",
-            "address": "Jl. Raya Dramaga KM 8, Babakan, Kec. Dramaga, Kabupaten Bogor, Jawa Barat 16680",
-            "phone": "(0251) 8622144",
-        },
-    ]
-    for data in sample_upts:
-        existing = db.query(Upt).filter(Upt.name == data["name"]).first()
-        if not existing:
+    for data in SAMPLE_UPTS:
+        if not _upt_exists(db, data["name"]):
             db.add(Upt(**data))
             print(f"  + UPT: {data['name']}")
         else:

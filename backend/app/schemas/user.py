@@ -4,6 +4,8 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.common import RejectsNullFields
+
 
 class UserCreate(BaseModel):
     """Schema untuk membuat admin baru — role otomatis Admin."""
@@ -30,8 +32,10 @@ class UserCreate(BaseModel):
         return v
 
 
-class UserUpdate(BaseModel):
+class UserUpdate(RejectsNullFields):
     """Schema untuk update admin — semua field opsional (partial update)."""
+    NOT_NULL = ("full_name", "password", "is_active")
+
     full_name: Optional[str] = Field(None, min_length=1, max_length=100)
     password: Optional[str] = Field(None, min_length=6, max_length=255)
     phone: Optional[str] = Field(None, min_length=6, max_length=20)

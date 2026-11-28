@@ -1,0 +1,14 @@
+-- Akun database khusus aplikasi (jangan memakai root). Jalankan sebagai admin MySQL,
+-- setelah mengganti PASSWORD_PANJANG_ACAK.
+
+CREATE USER 'inventaris'@'localhost' IDENTIFIED BY 'PASSWORD_PANJANG_ACAK';
+
+-- CREATE, ALTER, DROP, INDEX, dan REFERENCES dipakai migrasi (alembic upgrade head)
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, INDEX, REFERENCES
+    ON inventaris_bmkg.* TO 'inventaris'@'localhost';
+
+-- Akun untuk cadangan: hanya membaca
+CREATE USER 'inventaris_cadangan'@'localhost' IDENTIFIED BY 'PASSWORD_LAIN_YANG_PANJANG';
+GRANT SELECT, SHOW VIEW, TRIGGER ON inventaris_bmkg.* TO 'inventaris_cadangan'@'localhost';
+
+FLUSH PRIVILEGES;

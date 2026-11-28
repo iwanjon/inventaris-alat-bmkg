@@ -8,6 +8,8 @@ import FilterBar from "@/components/ui/FilterBar";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import OfficerForm from "./OfficerForm";
 import { Plus, Pencil, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { getErrorMessage } from "@/lib/utils";
 
 /**
  * Halaman daftar petugas.
@@ -46,6 +48,7 @@ export default function OfficerListPage() {
       queryClient.invalidateQueries({ queryKey: ["officers"] });
       setDeleteTarget(null);
     },
+    onError: (err) => toast.error(getErrorMessage(err, "Gagal menghapus petugas")),
   });
 
   const columns = [

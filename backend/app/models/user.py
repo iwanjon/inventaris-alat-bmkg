@@ -18,15 +18,15 @@ class User(Base):
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    role = relationship("Role", back_populates="users", lazy="selectin")
-    activity_logs = relationship("ActivityLog", back_populates="user", lazy="selectin")
+    role = relationship("Role", back_populates="users", lazy="select")
+    activity_logs = relationship("ActivityLog", back_populates="user", lazy="select")
     requested_extensions = relationship(
         "BorrowExtension", foreign_keys="BorrowExtension.requested_by",
-        back_populates="requester", lazy="selectin",
+        back_populates="requester", lazy="select",
     )
     approved_extensions = relationship(
         "BorrowExtension", foreign_keys="BorrowExtension.approved_by",
-        back_populates="approver", lazy="selectin",
+        back_populates="approver", lazy="select",
     )
 
     def __repr__(self):

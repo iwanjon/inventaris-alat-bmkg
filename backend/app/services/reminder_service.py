@@ -1,19 +1,23 @@
 """Layanan Bisnis Pengingat Email & Alert Tenggat Peminjaman (Khusus Admin BMKG)."""
-from datetime import date, datetime
+import asyncio
+import json
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+
 import jinja2
-from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
+from app.core.constants import MONTHS_ID, BorrowStatus
 from app.core.logging_config import get_logger
 from app.core.mail import send_email_async
+from app.models.borrow_detail import BorrowDetail
+from app.models.borrow_detail_item import BorrowDetailItem
 from app.models.borrow_transaction import BorrowTransaction
 from app.models.email_notification_log import EmailNotificationLog
 from app.models.role import Role
 from app.models.user import User
 from app.services.activity_log_service import ActivityLogService
-
 
 logger = get_logger()
 
@@ -23,10 +27,16 @@ jinja_env = jinja2.Environment(
     autoescape=jinja2.select_autoescape(["html", "xml"]),
 )
 
+# Status transaksi yang dianggap masih dipinjam ("Dipinjam" = data lama)
+ACTIVE_BORROW_STATUSES = [BorrowStatus.BORROWED, "Dipinjam"]
+
+# Selisih hari ke jatuh tempo untuk pengingat awal
+EARLY_REMINDER_DAYS = 2
+
 
 def get_active_admin_users(db: Session) -> list[User]:
     """Mengambil semua pengguna aktif ber-role 'Admin' yang memiliki email valid."""
-    admin_users = (
+    return (
         db.query(User)
         .join(Role, User.role_id == Role.id)
         .filter(
@@ -37,66 +47,74 @@ def get_active_admin_users(db: Session) -> list[User]:
         )
         .all()
     )
-    return admin_users
+
+
+def _to_json(data: dict) -> str:
+    """Teks JSON untuk kolom extra_data log aktivitas (aman dari tanda kutip)."""
+    return json.dumps(data, ensure_ascii=False)
 
 
 def format_date_id(dt: date | datetime | None) -> str:
     """Format tanggal Indonesia (DD MMMM YYYY)."""
     if not dt:
         return "-"
-    months = [
-        "", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-        "Juli", "Agustus", "September", "Oktober", "November", "Desember"
-    ]
-    return f"{dt.day} {months[dt.month]} {dt.year}"
+    return f"{dt.day} {MONTHS_ID[dt.month - 1]} {dt.year}"
 
 
-def prepare_alert_email_content(
-    transaction: BorrowTransaction,
-    notification_type: str,
-    admin_user: User,
-) -> tuple[str, str]:
-    """Menyiapkan subjek dan konten HTML email alert peminjaman untuk Admin."""
-    today = date.today()
-    days_diff = (transaction.expected_return_date - today).days
+# ═══════════ ISI EMAIL ═══════════
 
-    # Konfigurasi Badge, Subjek, dan Pesan berdasarkan Tipe Notifikasi
-    if notification_type == "h_minus_2" or days_diff == 2:
-        badge_text = "🟡 PERINGATAN H-2 TENGGAT WAKTU"
-        badge_class = "badge-h2"
-        headline = f"Peringatan H-2: Peminjaman {transaction.transaction_number or 'Alat'} Segera Jatuh Tempo"
-        subject = f"[PERINGATAN H-2] Tenggat Peminjaman {transaction.transaction_number or ''} ({transaction.borrower.borrower_name if transaction.borrower else 'Peminjam'})"
-        status_days_desc = "Jatuh tempo dalam 2 hari lagi"
-        action_note = "Mohon konfirmasi atau ingatkan peminjam untuk mempersiapkan pengembalian alat sesuai jadwal yang disepakati."
+def _describe_notification(transaction: BorrowTransaction, notification_type: str) -> dict:
+    """Badge, subjek, dan pesan sesuai tipe notifikasi atau jarak ke jatuh tempo."""
+    days_diff = (transaction.expected_return_date - date.today()).days
+    number = transaction.transaction_number
 
-    elif notification_type == "due_date" or days_diff == 0:
-        badge_text = "🔵 JATUH TEMPO HARI INI"
-        badge_class = "badge-due"
-        headline = f"Pemberitahuan: Peminjaman {transaction.transaction_number or 'Alat'} Jatuh Tempo Hari Ini"
-        subject = f"[JATUH TEMPO HARI INI] Peminjaman {transaction.transaction_number or ''} ({transaction.borrower.borrower_name if transaction.borrower else 'Peminjam'})"
-        status_days_desc = "Jatuh tempo HARI INI"
-        action_note = "Harap tunggu konfirmasi kedatangan peminjam untuk proses serah terima pengembalian dan pengecekan fisik kondisi alat."
+    def borrower_name() -> str:
+        return transaction.borrower.borrower_name if transaction.borrower else "Peminjam"
 
-    elif notification_type == "overdue" or days_diff < 0:
+    if notification_type == "h_minus_2" or days_diff == EARLY_REMINDER_DAYS:
+        return {
+            "badge_text": "🟡 PERINGATAN H-2 TENGGAT WAKTU",
+            "badge_class": "badge-h2",
+            "headline": f"Peringatan H-2: Peminjaman {number or 'Alat'} Segera Jatuh Tempo",
+            "subject": f"[PERINGATAN H-2] Tenggat Peminjaman {number or ''} ({borrower_name()})",
+            "status_days_desc": "Jatuh tempo dalam 2 hari lagi",
+            "action_note": "Mohon konfirmasi atau ingatkan peminjam untuk mempersiapkan pengembalian alat sesuai jadwal yang disepakati.",
+        }
+
+    if notification_type == "due_date" or days_diff == 0:
+        return {
+            "badge_text": "🔵 JATUH TEMPO HARI INI",
+            "badge_class": "badge-due",
+            "headline": f"Pemberitahuan: Peminjaman {number or 'Alat'} Jatuh Tempo Hari Ini",
+            "subject": f"[JATUH TEMPO HARI INI] Peminjaman {number or ''} ({borrower_name()})",
+            "status_days_desc": "Jatuh tempo HARI INI",
+            "action_note": "Harap tunggu konfirmasi kedatangan peminjam untuk proses serah terima pengembalian dan pengecekan fisik kondisi alat.",
+        }
+
+    if notification_type == "overdue" or days_diff < 0:
         overdue_days = abs(days_diff)
-        badge_text = f"🔴 TERLAMBAT {overdue_days} HARI"
-        badge_class = "badge-overdue"
-        headline = f"PERINGATAN KETERLAMBATAN: Peminjaman {transaction.transaction_number or 'Alat'} Melewati Batas Waktu"
-        subject = f"[TERLAMBAT {overdue_days} HARI] Peminjaman {transaction.transaction_number or ''} ({transaction.borrower.borrower_name if transaction.borrower else 'Peminjam'})"
-        status_days_desc = f"Terlambat {overdue_days} hari dari jadwal"
-        action_note = "PENTING: Alat belum dikembalikan melewati batas waktu. Segera hubungi peminjam melalui nomor kontak yang tertera untuk meminta pengembalian atau perpanjangan resmi."
+        return {
+            "badge_text": f"🔴 TERLAMBAT {overdue_days} HARI",
+            "badge_class": "badge-overdue",
+            "headline": f"PERINGATAN KETERLAMBATAN: Peminjaman {number or 'Alat'} Melewati Batas Waktu",
+            "subject": f"[TERLAMBAT {overdue_days} HARI] Peminjaman {number or ''} ({borrower_name()})",
+            "status_days_desc": f"Terlambat {overdue_days} hari dari jadwal",
+            "action_note": "PENTING: Alat belum dikembalikan melewati batas waktu. Segera hubungi peminjam melalui nomor kontak yang tertera untuk meminta pengembalian atau perpanjangan resmi.",
+        }
 
-    else:
-        badge_text = "🟣 NOTIFIKASI PEMINJAMAN ALAT"
-        badge_class = "badge-manual"
-        headline = f"Informasi Status Peminjaman {transaction.transaction_number or 'Alat'}"
-        subject = f"[INFO INVENTARIS] Peminjaman {transaction.transaction_number or ''} - {transaction.borrower.borrower_name if transaction.borrower else 'Peminjam'}"
-        status_days_desc = f"Batas: {format_date_id(transaction.expected_return_date)}"
-        action_note = "Informasi peminjaman alat BMKG untuk pemantauan sirkulasi inventaris."
+    return {
+        "badge_text": "🟣 NOTIFIKASI PEMINJAMAN ALAT",
+        "badge_class": "badge-manual",
+        "headline": f"Informasi Status Peminjaman {number or 'Alat'}",
+        "subject": f"[INFO INVENTARIS] Peminjaman {number or ''} - {borrower_name()}",
+        "status_days_desc": f"Batas: {format_date_id(transaction.expected_return_date)}",
+        "action_note": "Informasi peminjaman alat BMKG untuk pemantauan sirkulasi inventaris.",
+    }
 
-    # Kumpulkan rincian barang fisik dan serial numbers
-    items_data = []
-    total_items = 0
+
+def _build_item_rows(transaction: BorrowTransaction) -> list[dict]:
+    """Rincian barang fisik dan serial number untuk tabel di email."""
+    rows = []
     for idx, detail in enumerate(transaction.borrow_details, start=1):
         comp = detail.inventory_component
         comp_name = comp.item_name if comp else "Alat/Komponen"
@@ -106,48 +124,111 @@ def prepare_alert_email_content(
             specs = f"[{comp.division}] {specs}" if specs else f"[{comp.division}]"
 
         # Kumpulkan SN dari borrow_detail_items
-        serial_numbers = []
-        for detail_item in detail.borrow_detail_items:
-            if detail_item.inventory_item and detail_item.inventory_item.serial_number:
-                serial_numbers.append(detail_item.inventory_item.serial_number)
+        serial_numbers = [
+            detail_item.inventory_item.serial_number
+            for detail_item in detail.borrow_detail_items
+            if detail_item.inventory_item and detail_item.inventory_item.serial_number
+        ]
 
-        qty = detail.quantity or len(serial_numbers) or 1
-        total_items += qty
-
-        items_data.append({
+        rows.append({
             "loop_index": idx,
             "name": comp_name,
             "specs": specs,
             "serial_numbers": serial_numbers,
-            "quantity": qty,
+            "quantity": detail.quantity or len(serial_numbers) or 1,
         })
+    return rows
 
-    # Render Template Jinja2
+
+def prepare_alert_email_content(
+    transaction: BorrowTransaction,
+    notification_type: str,
+    admin_user: User,
+) -> tuple[str, str]:
+    """Menyiapkan subjek dan konten HTML email alert peminjaman untuk Admin."""
+    description = _describe_notification(transaction, notification_type)
+    subject = description.pop("subject")
+    items = _build_item_rows(transaction)
+    borrower = transaction.borrower
+
     template = jinja_env.get_template("admin_borrow_alert.html")
     html_content = template.render(
+        **description,
         email_title=subject,
-        badge_text=badge_text,
-        badge_class=badge_class,
-        headline=headline,
         admin_name=admin_user.full_name or admin_user.username,
         transaction_number=transaction.transaction_number or f"PJ-{transaction.id}",
-        borrower_name=transaction.borrower.borrower_name if transaction.borrower else "-",
-        borrower_institution=transaction.borrower.institution if (transaction.borrower and transaction.borrower.institution) else "-",
-        borrower_phone=transaction.borrower.phone if (transaction.borrower and transaction.borrower.phone) else "-",
-        borrower_email=transaction.borrower.email if (transaction.borrower and transaction.borrower.email) else None,
+        borrower_name=borrower.borrower_name if borrower else "-",
+        borrower_institution=(borrower.institution if borrower else None) or "-",
+        borrower_phone=(borrower.phone if borrower else None) or "-",
+        borrower_email=(borrower.email if borrower else None) or None,
         borrow_date=format_date_id(transaction.borrow_date),
         expected_return_date=format_date_id(transaction.expected_return_date),
-        status_days_desc=status_days_desc,
         officer_name=transaction.officer.officer_name if transaction.officer else "Petugas BMKG",
         purpose=transaction.purpose or transaction.item_description or "-",
-        items=items_data,
-        total_items=total_items,
-        action_note=action_note,
+        items=items,
+        total_items=sum(item["quantity"] for item in items),
         generated_at=datetime.now().strftime("%d-%m-%Y %H:%M:%S"),
     )
 
-
     return subject, html_content
+
+
+# ═══════════ PENGIRIMAN ═══════════
+
+def _save_email_log(
+    db: Session, *, transaction_id: int | None, admin_user_id: int | None,
+    recipient_email: str, notification_type: str, subject: str,
+    success: bool, error: str | None,
+) -> EmailNotificationLog:
+    """Simpan hasil pengiriman ke tabel email_notification_logs (commit)."""
+    log_entry = EmailNotificationLog(
+        transaction_id=transaction_id,
+        admin_user_id=admin_user_id,
+        recipient_email=recipient_email,
+        notification_type=notification_type,
+        subject=subject[:EmailNotificationLog.subject.type.length],
+        status="success" if success else "failed",
+        error_message=error,
+    )
+    db.add(log_entry)
+    db.commit()
+    return log_entry
+
+
+async def _send_alert(
+    db: Session, transaction: BorrowTransaction, admin: User, notification_type: str,
+) -> tuple[bool, str | None]:
+    """Kirim satu alert ke satu admin dan catat hasilnya. Return (sukses, error)."""
+    subject, html_content = prepare_alert_email_content(transaction, notification_type, admin)
+    success, error = await send_email_async(
+        to_email=admin.email,
+        subject=subject,
+        html_content=html_content,
+    )
+    _save_email_log(
+        db, transaction_id=transaction.id, admin_user_id=admin.id,
+        recipient_email=admin.email, notification_type=notification_type,
+        subject=subject, success=success, error=error,
+    )
+    return success, error
+
+
+def _log_alert_activity(
+    db: Session, transaction: BorrowTransaction, admin: User, notification_type: str,
+    success: bool, error: str | None,
+) -> None:
+    """Catat hasil pengiriman alert manual ke log aktivitas sistem."""
+    prefix = "Mengirim" if success else "Gagal mengirim"
+    result = {"status": "success"} if success else {"error": error}
+    ActivityLogService().log(
+        db,
+        user_id=admin.id,
+        activity=f"{prefix} notifikasi email alert peminjaman {transaction.transaction_number or ''} ke {admin.email}",
+        reference_table="borrow_transactions",
+        reference_id=transaction.id,
+        reference_path=f"/borrow/transactions/{transaction.id}",
+        extra_data=_to_json({"recipient": admin.email, "type": notification_type, **result}),
+    )
 
 
 async def send_single_transaction_alert(
@@ -157,11 +238,12 @@ async def send_single_transaction_alert(
     specific_admin_id: int | None = None,
 ) -> dict:
     """Mengirim alert/notifikasi untuk 1 transaksi peminjaman tertentu ke Admin (Hanya untuk status Dipinjam)."""
+    db.expire_on_commit = False
     transaction = db.query(BorrowTransaction).filter(BorrowTransaction.id == transaction_id).first()
     if not transaction:
         return {"success": False, "message": f"Transaksi peminjaman ID {transaction_id} tidak ditemukan."}
 
-    if transaction.status not in ["Borrowed", "Dipinjam"]:
+    if transaction.status not in ACTIVE_BORROW_STATUSES:
         return {
             "success": False,
             "message": f"Peringatan email hanya dapat dikirim untuk transaksi yang berstatus 'Dipinjam' (status saat ini: {transaction.status}).",
@@ -186,50 +268,12 @@ async def send_single_transaction_alert(
         if not admin.email:
             continue
 
-        subject, html_content = prepare_alert_email_content(transaction, notification_type, admin)
-        success, err = await send_email_async(
-            to_email=admin.email,
-            subject=subject,
-            html_content=html_content,
-        )
-
-        # Simpan ke tabel email_notification_logs
-        log_entry = EmailNotificationLog(
-            transaction_id=transaction.id,
-            admin_user_id=admin.id,
-            recipient_email=admin.email,
-            notification_type=notification_type,
-            subject=subject,
-            status="success" if success else "failed",
-            error_message=err,
-        )
-        db.add(log_entry)
-        db.commit()
-
+        success, err = await _send_alert(db, transaction, admin, notification_type)
         if success:
             sent_count += 1
-            # Catat juga ke Activity Log sistem
-            ActivityLogService().log(
-                db,
-                user_id=admin.id,
-                activity=f"Mengirim notifikasi email alert peminjaman {transaction.transaction_number or ''} ke {admin.email}",
-                reference_table="borrow_transactions",
-                reference_id=transaction.id,
-                reference_path=f"/borrow/transactions/{transaction.id}",
-                extra_data=f'{{"recipient": "{admin.email}", "type": "{notification_type}", "status": "success"}}',
-            )
         else:
             errors.append(f"{admin.email}: {err}")
-            ActivityLogService().log(
-                db,
-                user_id=admin.id,
-                activity=f"Gagal mengirim notifikasi email alert peminjaman {transaction.transaction_number or ''} ke {admin.email}",
-                reference_table="borrow_transactions",
-                reference_id=transaction.id,
-                reference_path=f"/borrow/transactions/{transaction.id}",
-                extra_data=f'{{"recipient": "{admin.email}", "type": "{notification_type}", "error": "{err}"}}',
-            )
-
+        _log_alert_activity(db, transaction, admin, notification_type, success, err)
 
     if sent_count > 0:
         return {
@@ -238,16 +282,73 @@ async def send_single_transaction_alert(
             "sent_count": sent_count,
             "errors": errors if errors else None,
         }
-    else:
-        return {
-            "success": False,
-            "message": f"Gagal mengirim email: {'; '.join(errors)}",
-            "errors": errors,
-        }
+    return {
+        "success": False,
+        "message": f"Gagal mengirim email: {'; '.join(errors)}",
+        "errors": errors,
+    }
+
+
+def _due_notification_type(days_diff: int) -> str | None:
+    """Tipe pengingat otomatis, atau None jika belum perlu dikirim."""
+    if days_diff == EARLY_REMINDER_DAYS:
+        return "h_minus_2"
+    if days_diff == 0:
+        return "due_date"
+    if days_diff < 0:
+        return "overdue"
+    return None
+
+
+def _sent_today(db: Session, today: date) -> set[tuple[int, int, str]]:
+    """(transaksi, admin, tipe) yang sudah berhasil dikirim hari ini, dalam satu query."""
+    start = datetime.combine(today, time.min)
+    rows = (
+        db.query(
+            EmailNotificationLog.transaction_id,
+            EmailNotificationLog.admin_user_id,
+            EmailNotificationLog.notification_type,
+        )
+        .filter(
+            EmailNotificationLog.sent_at >= start,
+            EmailNotificationLog.sent_at < start + timedelta(days=1),
+            EmailNotificationLog.status == "success",
+            EmailNotificationLog.transaction_id.isnot(None),
+        )
+        .all()
+    )
+    return {tuple(row) for row in rows}
+
+
+async def _send_all(db: Session, alerts: list[tuple[BorrowTransaction, User, str]]) -> list[tuple[bool, str | None]]:
+    """Kirim banyak alert, beberapa sekaligus. Hasil sesuai urutan `alerts`.
+
+    Isi email disusun dan hasilnya dicatat satu per satu (session database tidak
+    boleh dipakai bersamaan); hanya pengiriman SMTP yang berjalan paralel. Setiap
+    hasil langsung disimpan, agar email terkirim tidak terkirim ulang jika proses terhenti.
+    """
+    slots = asyncio.Semaphore(max(1, settings.REMINDER_CONCURRENCY))
+    results: list[tuple[bool, str | None]] = [(False, None)] * len(alerts)
+
+    async def deliver(index: int, transaction: BorrowTransaction, admin: User, notification_type: str):
+        async with slots:
+            subject, html_content = prepare_alert_email_content(transaction, notification_type, admin)
+            success, error = await send_email_async(to_email=admin.email, subject=subject, html_content=html_content)
+            _save_email_log(
+                db, transaction_id=transaction.id, admin_user_id=admin.id,
+                recipient_email=admin.email, notification_type=notification_type,
+                subject=subject, success=success, error=error,
+            )
+            results[index] = (success, error)
+
+    await asyncio.gather(*(deliver(i, *alert) for i, alert in enumerate(alerts)))
+    return results
 
 
 async def scan_and_send_due_reminders(db: Session, force: bool = False) -> dict:
     """Memindai seluruh peminjaman berstatus Dipinjam (Borrowed) dan mengirimkan alert ke Admin jika mendekati atau melewati jatuh tempo."""
+    # Menyimpan log email tidak boleh membuat seluruh data dimuat ulang dari database
+    db.expire_on_commit = False
     today = date.today()
     admins = get_active_admin_users(db)
 
@@ -263,29 +364,26 @@ async def scan_and_send_due_reminders(db: Session, force: bool = False) -> dict:
     # Hanya ambil transaksi yang sedang aktif dipinjam (Borrowed / Dipinjam)
     active_transactions = (
         db.query(BorrowTransaction)
-        .filter(
-            BorrowTransaction.status.in_(["Borrowed", "Dipinjam"])
+        .options(
+            selectinload(BorrowTransaction.borrower),
+            selectinload(BorrowTransaction.officer),
+            selectinload(BorrowTransaction.borrow_details).selectinload(BorrowDetail.inventory_component),
+            selectinload(BorrowTransaction.borrow_details)
+            .selectinload(BorrowDetail.borrow_detail_items)
+            .selectinload(BorrowDetailItem.inventory_item),
         )
+        .filter(BorrowTransaction.status.in_(ACTIVE_BORROW_STATUSES))
         .all()
     )
 
     processed_count = 0
-    sent_count = 0
     skipped_count = 0
-    details = []
+    already_sent = set() if force else _sent_today(db, today)
+    alerts: list[tuple[BorrowTransaction, User, str]] = []
 
     for tx in active_transactions:
-        days_diff = (tx.expected_return_date - today).days
-
-        notif_type = None
-
-        if days_diff == 2:
-            notif_type = "h_minus_2"
-        elif days_diff == 0:
-            notif_type = "due_date"
-        elif days_diff < 0:
-            notif_type = "overdue"
-        else:
+        notif_type = _due_notification_type((tx.expected_return_date - today).days)
+        if notif_type is None:
             continue  # Belum masuk kategori pengingat (misal > 2 hari)
 
         processed_count += 1
@@ -293,50 +391,19 @@ async def scan_and_send_due_reminders(db: Session, force: bool = False) -> dict:
         for admin in admins:
             if not admin.email:
                 continue
+            if (tx.id, admin.id, notif_type) in already_sent:
+                skipped_count += 1
+                continue
+            alerts.append((tx, admin, notif_type))
 
-            # Cek apakah sudah pernah terkirim ke admin ini untuk tipe yang sama hari ini (mencegah spam)
-            if not force:
-                already_sent = (
-                    db.query(EmailNotificationLog)
-                    .filter(
-                        EmailNotificationLog.transaction_id == tx.id,
-                        EmailNotificationLog.admin_user_id == admin.id,
-                        EmailNotificationLog.notification_type == notif_type,
-                        EmailNotificationLog.status == "success",
-                        func.date(EmailNotificationLog.sent_at) == today,
-                    )
-                    .first()
-                )
-                if already_sent:
-                    skipped_count += 1
-                    continue
-
-            # Kirim email
-            subject, html_content = prepare_alert_email_content(tx, notif_type, admin)
-            success, err = await send_email_async(
-                to_email=admin.email,
-                subject=subject,
-                html_content=html_content,
-            )
-
-            # Catat log
-            log_entry = EmailNotificationLog(
-                transaction_id=tx.id,
-                admin_user_id=admin.id,
-                recipient_email=admin.email,
-                notification_type=notif_type,
-                subject=subject,
-                status="success" if success else "failed",
-                error_message=err,
-            )
-            db.add(log_entry)
-            db.commit()
-
-            if success:
-                sent_count += 1
-                details.append(f"Kirim ke {admin.email} untuk {tx.transaction_number} ({notif_type})")
-            else:
-                details.append(f"Gagal ke {admin.email}: {err}")
+    sent_count = 0
+    details = []
+    for (tx, admin, notif_type), (success, err) in zip(alerts, await _send_all(db, alerts)):
+        if success:
+            sent_count += 1
+            details.append(f"Kirim ke {admin.email} untuk {tx.transaction_number} ({notif_type})")
+        else:
+            details.append(f"Gagal ke {admin.email}: {err}")
 
     # Catat pemindaian ke log aktivitas jika ada pemrosesan
     if sent_count > 0:
@@ -347,7 +414,9 @@ async def scan_and_send_due_reminders(db: Session, force: bool = False) -> dict:
             reference_table="borrow_transactions",
             reference_id=None,
             reference_path="/borrow/transactions",
-            extra_data=f'{{"emails_sent": {sent_count}, "processed_transactions": {processed_count}, "skipped": {skipped_count}}}',
+            extra_data=_to_json(
+                {"emails_sent": sent_count, "processed_transactions": processed_count, "skipped": skipped_count}
+            ),
         )
 
     logger.info(
@@ -385,17 +454,11 @@ async def test_smtp_connection(to_email: str, db: Session | None = None, admin_u
     )
 
     if db:
-        log_entry = EmailNotificationLog(
-            transaction_id=None,
-            admin_user_id=admin_user_id,
-            recipient_email=to_email,
-            notification_type="test",
-            subject=subject,
-            status="success" if success else "failed",
-            error_message=err,
+        log_entry = _save_email_log(
+            db, transaction_id=None, admin_user_id=admin_user_id,
+            recipient_email=to_email, notification_type="test",
+            subject=subject, success=success, error=err,
         )
-        db.add(log_entry)
-        db.commit()
 
         # Catat ke Activity Log sistem
         ActivityLogService().log(
@@ -405,7 +468,7 @@ async def test_smtp_connection(to_email: str, db: Session | None = None, admin_u
             reference_table="email_notification_logs",
             reference_id=log_entry.id,
             reference_path="/borrow/transactions",
-            extra_data=f'{{"recipient": "{to_email}", "status": "{"success" if success else "failed"}"}}',
+            extra_data=_to_json({"recipient": to_email, "status": "success" if success else "failed"}),
         )
 
     return {
@@ -414,4 +477,3 @@ async def test_smtp_connection(to_email: str, db: Session | None = None, admin_u
         "recipient": to_email,
         "error": err,
     }
-

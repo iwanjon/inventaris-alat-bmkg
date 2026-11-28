@@ -1,37 +1,35 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { ProtectedRoute } from "./ProtectedRoute";
 import AppLayout from "@/components/layout/AppLayout";
-import LoginPage from "@/pages/auth/LoginPage";
-import DashboardPage from "@/pages/dashboard/DashboardPage";
-// Inventaris
-import ComponentListPage from "@/pages/inventory/ComponentListPage";
-import ComponentDetailPage from "@/pages/inventory/ComponentDetailPage";
-import ItemListPage from "@/pages/inventory/ItemListPage";
-// Petugas & Peminjam
-import OfficerListPage from "@/pages/officers/OfficerListPage";
-import BorrowerListPage from "@/pages/borrowers/BorrowerListPage";
-import UptListPage from "@/pages/upts/UptListPage";
-import TransactionListPage from "@/pages/borrow/TransactionListPage";
-import TransactionDetailPage from "@/pages/borrow/TransactionDetailPage";
-import TransactionFormPage from "@/pages/borrow/TransactionFormPage";
-// Pengembalian
-import ReturnListPage from "@/pages/returns/ReturnListPage";
-import ReturnDetailPage from "@/pages/returns/ReturnDetailPage";
-import ReturnFormPage from "@/pages/returns/ReturnFormPage";
-// Maintenance
-import MaintenanceListPage from "@/pages/maintenance/MaintenanceListPage";
-// Pelimpahan
-import HandoverListPage from "@/pages/handovers/HandoverListPage";
-import HandoverDetailPage from "@/pages/handovers/HandoverDetailPage";
-import HandoverFormPage from "@/pages/handovers/HandoverFormPage";
-// Admin
-import UserListPage from "@/pages/users/UserListPage";
-import ActivityLogListPage from "@/pages/activity-logs/ActivityLogListPage";
+import PageLoader from "@/components/ui/PageLoader";
+
+// Kode setiap halaman diunduh saat halaman itu pertama kali dibuka
+const LoginPage = lazy(() => import("@/pages/auth/LoginPage"));
+const DashboardPage = lazy(() => import("@/pages/dashboard/DashboardPage"));
+const ComponentListPage = lazy(() => import("@/pages/inventory/ComponentListPage"));
+const ComponentDetailPage = lazy(() => import("@/pages/inventory/ComponentDetailPage"));
+const ItemListPage = lazy(() => import("@/pages/inventory/ItemListPage"));
+const OfficerListPage = lazy(() => import("@/pages/officers/OfficerListPage"));
+const BorrowerListPage = lazy(() => import("@/pages/borrowers/BorrowerListPage"));
+const UptListPage = lazy(() => import("@/pages/upts/UptListPage"));
+const TransactionListPage = lazy(() => import("@/pages/borrow/TransactionListPage"));
+const TransactionDetailPage = lazy(() => import("@/pages/borrow/TransactionDetailPage"));
+const TransactionFormPage = lazy(() => import("@/pages/borrow/TransactionFormPage"));
+const ReturnListPage = lazy(() => import("@/pages/returns/ReturnListPage"));
+const ReturnDetailPage = lazy(() => import("@/pages/returns/ReturnDetailPage"));
+const ReturnFormPage = lazy(() => import("@/pages/returns/ReturnFormPage"));
+const MaintenanceListPage = lazy(() => import("@/pages/maintenance/MaintenanceListPage"));
+const HandoverListPage = lazy(() => import("@/pages/handovers/HandoverListPage"));
+const HandoverDetailPage = lazy(() => import("@/pages/handovers/HandoverDetailPage"));
+const HandoverFormPage = lazy(() => import("@/pages/handovers/HandoverFormPage"));
+const UserListPage = lazy(() => import("@/pages/users/UserListPage"));
+const ActivityLogListPage = lazy(() => import("@/pages/activity-logs/ActivityLogListPage"));
 
 export default function AppRouter() {
   return (
     <Routes>
-      <Route path="/login" element={<LoginPage />} />
+      <Route path="/login" element={<Suspense fallback={<PageLoader />}><LoginPage /></Suspense>} />
 
       {/* Semua role — public read */}
       <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>

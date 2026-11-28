@@ -2,6 +2,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
+from app.api.v1.responses import paginated, success
 from app.core.database import get_db
 from app.core.dependencies import get_current_admin_user
 from app.models.user import User
@@ -19,15 +20,14 @@ def list_officers(
     is_active: bool | None = Query(None, description="Filter status aktif"),
     db: Session = Depends(get_db),
 ):
-    """Daftar petugas — public read."""
-    service = OfficerService()
-    officers, total = service.get_officers(db, page=page, size=size, search=search, is_active=is_active)
-    return {
-        "status": "success",
-        "message": "Daftar petugas berhasil diambil",
-        "data": [o.model_dump() for o in officers],
-        "meta": {"page": page, "size": size, "total": total, "total_pages": max(1, (total + size - 1) // size)},
-    }
+    """Daftar petugas — wajib login."""
+    officers, total = OfficerService().get_officers(
+        db, page=page, size=size, search=search, is_active=is_active,
+    )
+    return paginated(
+        "Daftar petugas berhasil diambil", [o.model_dump() for o in officers],
+        page=page, size=size, total=total,
+    )
 
 
 @router.post("", status_code=201)
@@ -37,9 +37,8 @@ def create_officer(
     current_user: User = Depends(get_current_admin_user),
 ):
     """Tambah petugas baru — hanya Admin."""
-    service = OfficerService()
-    officer = service.create_officer(db, data, current_user)
-    return {"status": "success", "message": "Data petugas berhasil ditambahkan", "data": officer.model_dump()}
+    officer = OfficerService().create_officer(db, data, current_user)
+    return success("Data petugas berhasil ditambahkan", officer.model_dump())
 
 
 @router.get("/{officer_id}")
@@ -47,10 +46,9 @@ def get_officer(
     officer_id: int,
     db: Session = Depends(get_db),
 ):
-    """Detail petugas — public read."""
-    service = OfficerService()
-    officer = service.get_officer(db, officer_id)
-    return {"status": "success", "message": "Data petugas ditemukan", "data": officer.model_dump()}
+    """Detail petugas — wajib login."""
+    officer = OfficerService().get_officer(db, officer_id)
+    return success("Data petugas ditemukan", officer.model_dump())
 
 
 @router.put("/{officer_id}")
@@ -61,9 +59,8 @@ def update_officer(
     current_user: User = Depends(get_current_admin_user),
 ):
     """Update petugas — hanya Admin."""
-    service = OfficerService()
-    officer = service.update_officer(db, officer_id, data)
-    return {"status": "success", "message": "Data petugas berhasil diperbarui", "data": officer.model_dump()}
+    officer = OfficerService().update_officer(db, officer_id, data, current_user)
+    return success("Data petugas berhasil diperbarui", officer.model_dump())
 
 
 @router.delete("/{officer_id}")
@@ -73,6 +70,4 @@ def delete_officer(
     current_user: User = Depends(get_current_admin_user),
 ):
     """Hapus petugas — hanya Admin. Petugas yang terkait transaksi tidak bisa dihapus."""
-    service = OfficerService()
-    result = service.delete_officer(db, officer_id)
-    return result
+    return OfficerService().delete_officer(db, officer_id, current_user)
