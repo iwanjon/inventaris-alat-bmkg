@@ -52,7 +52,7 @@ Listed in the order I recommend doing them.
 
 | # | Question | My recommendation | Affects |
 |---|---|---|---|
-| D2 | May people without an account upload signed documents? | No. Require login | S2 |
+| D2 | May people without an account upload signed documents? | No. Require login | Document upload |
 | D3 | What status should a unit show when all items are transferred? | "Dilimpahkan" | BUG-05 |
 | D5 | Should a deleted borrower or UPT be restorable? | Yes, add "restore" | OPS-09 |
 | D6 | Should old times stored as UTC be converted? | Yes, after a backup | BUG-12 |
@@ -97,7 +97,7 @@ Listed in the order I recommend doing them.
 ### FE-02
 **Admin passwords can't be changed on screen** (High, S, Code)
 - **Where:** [UserForm.jsx](frontend/src/pages/users/UserForm.jsx)
-- **Why change it:** the default password `admin123` stays in use. This is also needed for S3.
+- **Why change it:** the default password `admin123` stays in use.
 - **Solution:** add an optional "Password baru" field when editing. The API already accepts it.
 - **What users notice:** one new field. Empty means "don't change".
 
@@ -175,7 +175,7 @@ Listed in the order I recommend doing them.
 **Documents left on disk** (Low, S, Tested)
 - **Where:** [borrow_service.py](backend/app/services/borrow_service.py)
   `bulk_delete_transactions`; replaced unit photos (Code)
-- **Why change it:** files pile up, and documents with personal data stay reachable by link (S10).
+- **Why change it:** files pile up on disk.
 - **Why I didn't apply it:** it deletes files permanently, and you may want to keep signed
   documents.
 - **Solution:** delete the documents after the deletion is saved. For old files and photos, first
@@ -299,7 +299,7 @@ Fixes (no intended change in behaviour, except BUG-07):
 | OPS-07 | README corrected (ports, features, testing) |
 | OPS-11 | `python-multipart` added to both requirements files |
 | BUG-07 | Replaced by the Ya/Tidak choice: units without serial numbers can be edited and given more items |
-| BUG-16 | An admin can no longer deactivate or delete their own account (fixed with S8) |
+| BUG-16 | An admin can no longer deactivate or delete their own account (fixed) |
 
 **Correction:** the earlier item FE-01 ("raising quantity in the edit form always fails") was wrong.
 The quantity field is read-only when editing.

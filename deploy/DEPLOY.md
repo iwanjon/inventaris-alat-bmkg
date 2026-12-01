@@ -59,8 +59,7 @@ python make_thumbnails.py                           # once, if photos already ex
 ```
 
 The code is tested with `requirements_315_win11.txt` (Python 3.15). The older `requirements.txt`
-has not been tested with the current code and contains libraries with known problems (S4 in
-the internal audit report).
+has not been tested with the current code and contains libraries with known problems (see the internal audit report).
 
 Start it:
 
@@ -114,7 +113,7 @@ mysql -u root -p inventaris_restore < db-inventaris_bmkg-YYYYMMDD-HHMMSS.sql
 | `http://your-server` | Redirects to `https://` |
 | `https://your-server/health` | `database: connected` |
 | `https://your-server/docs` | Not found |
-| `https://your-server/api/v1/borrowers` without login | The list (public by design, S1) |
+| `https://your-server/api/v1/borrowers` without login | The list (public by design) |
 | `https://your-server/api/v1/users` without login | 401 |
 | Port 8001 from another computer | No connection |
 | Log in, open a unit photo and a signed document | Both open |
